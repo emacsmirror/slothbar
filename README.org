@@ -68,6 +68,25 @@ Set it to =unmap= to use the unmap/remap path, which reapplies full layer state
 and waits for a configure before presenting.  The unmap path works on
 wlroots-based compositors such as sway but is not currently reliable under EWM.
 
+** Bar appearance
+
+=slothbar-background-opacity= controls the opacity of bar and module
+backgrounds, from 0.0 (fully transparent) to 1.0 (fully opaque).  Text and
+icons remain opaque:
+
+#+begin_src emacs-lisp
+  (setq slothbar-background-opacity 0.85)
+#+end_src
+
+A bar entry in =slothbar-bars= can override it with =:background-opacity=.
+Changing the opacity redraws active bars immediately.
+
+On X11, =slothbar-xcb-bar-argb= (default t) creates a 32-bit ARGB bar surface
+when a compositing manager is running and the server exposes a suitable
+visual.  When no compositor or suitable visual is available, the bar falls
+back to an opaque background.  Wayland bar background opacity is not yet
+implemented.
+
 ** Popup appearance
 
 Popup menus and calendar views honor =slothbar-popup-opacity=, a whole-popup

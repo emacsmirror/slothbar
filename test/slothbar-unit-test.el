@@ -4510,5 +4510,33 @@
       (should-not requests)
       (should-not created-pixmap))))
 
+(ert-deftest slothbar-unit-xcb-compositing-detection ()
+  "XCB bar ARGB surfaces require an EWMH compositing manager."
+  (require 'slothbar-backend-xcb)
+  (let ((owner 0)
+        (old-atom (and (boundp 'xcb:Atom:_NET_WM_CM_S0)
+                       (symbol-value 'xcb:Atom:_NET_WM_CM_S0))))
+    (unwind-protect
+        (progn
+          (set 'xcb:Atom:_NET_WM_CM_S0 77)
+          (cl-letf (((symbol-function 'xcb:icccm:intern-atoms)
+                     (lambda (_connection _atoms) nil))
+                    ((symbol-function 'xcb:-+request-unchecked)
+                     (lambda (_connection request)
+                       (should (= 77 (slot-value request 'selection)))
+                       'request))
+                    ((symbol-function 'xcb:-+reply)
+                     (lambda (&rest _)
+                       (when (> owner 0)
+                         (list (make-instance
+                                'xcb:GetSelectionOwner~reply
+                                :owner owner))))))
+            (should-not (slothbar-backend-xcb--compositing-p 'conn))
+            (setq owner 2097154)
+            (should (slothbar-backend-xcb--compositing-p 'conn))))
+      (if old-atom
+          (set 'xcb:Atom:_NET_WM_CM_S0 old-atom)
+        (makunbound 'xcb:Atom:_NET_WM_CM_S0)))))
+
 (provide 'slothbar-unit-test)
 ;;; slothbar-unit-test.el ends here

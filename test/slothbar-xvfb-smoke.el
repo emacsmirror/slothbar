@@ -107,6 +107,12 @@ Return VALUE."
                                (slothbar-xcb-connection))
         (slothbar-smoke--check "created the bar window"
                                (slothbar-xcb-window))
+        (slothbar-smoke--check
+         "Xvfb bar uses opaque fallback without a compositor"
+         (and (not (slothbar-backend-xcb--compositing-p
+                    (slothbar-xcb-connection)))
+              (not (slothbar-backend-xcb-surface-argb
+                    (slothbar-surface bar)))))
         (slothbar-smoke--check "X backend advertises popups"
                                (slothbar-backend-supports-p backend 'popup))
         (let ((popup (slothbar-popup-create bar 1200 20 120 80)))

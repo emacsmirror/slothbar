@@ -214,7 +214,9 @@ supported."
   "Opacity for bar and module backgrounds.
 The value ranges from 0.0 (fully transparent) to 1.0 (fully opaque).
 Foreground text and icons are not affected.  A bar can override this
-with `:background-opacity' in `slothbar-bars'."
+with `:background-opacity' in `slothbar-bars'.  On X11, translucent
+backgrounds require a compositing manager and a suitable 32-bit ARGB
+visual.  Otherwise the bar falls back to an opaque background."
   :type '(number :tag "Background opacity")
   :group 'slothbar)
 

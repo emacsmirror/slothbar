@@ -84,11 +84,12 @@ has no suitable visual."
   :group 'slothbar-backend-xcb)
 
 (defcustom slothbar-xcb-bar-argb t
-  "Use a 32-bit ARGB X11 bar surface when the server exposes a suitable visual.
-When a 32-bit TrueColor visual is available, slothbar creates an ARGB bar
-window, colormap, and backing picture so `slothbar-background-opacity' can be
-honored by a compositing manager.  When this is nil or no suitable visual is
-available, the bar falls back to an opaque root-depth window and background."
+  "Use a 32-bit ARGB X11 bar surface when compositing is available.
+When a compositing manager is running and the server exposes a 32-bit
+TrueColor visual, slothbar creates an ARGB bar window, colormap, and
+backing picture so `slothbar-background-opacity' can be honored.  When
+this is nil, no compositor is running, or no suitable visual is available,
+the bar falls back to an opaque root-depth window and background."
   :type 'boolean
   :group 'slothbar-backend-xcb)
 
@@ -282,6 +283,22 @@ available, the bar falls back to an opaque root-depth window and background."
   "Return BAR's background as a premultiplied 0xAARRGGBB pixel."
   (slothbar-render-color->premultiplied-argb
    (slothbar--background-color-for bar)))
+
+(defun slothbar-backend-xcb--compositing-p (connection)
+  "Return non-nil when CONNECTION has an EWMH compositing manager.
+The owner of _NET_WM_CM_S0 is checked for the first X screen, matching
+the backend's root window selection."
+  (when connection
+    (xcb:icccm:intern-atoms connection '(_NET_WM_CM_S0))
+    (let ((atom (and (boundp 'xcb:Atom:_NET_WM_CM_S0)
+                     (symbol-value 'xcb:Atom:_NET_WM_CM_S0))))
+      (when (and atom (> atom 0))
+        (let ((reply (ignore-errors
+                       (xcb:+request-unchecked+reply
+                           connection
+                         (make-instance 'xcb:GetSelectionOwner
+                                        :selection atom)))))
+          (and reply (> (slot-value reply 'owner) 0)))))))
 
 (defun slothbar-backend-xcb--set-argb-window-background (backend surface bar)
   "Set SURFACE's X window background on BACKEND to BAR's ARGB background.
@@ -1529,7 +1546,10 @@ DATA is the X Expose event."
                       'depth))
          (argb-visual (when slothbar-xcb-bar-argb
                         (slothbar-backend-xcb--argb-visual connection)))
-         (argb (and argb-visual t))
+         (compositing (and argb-visual
+                           (slothbar-backend-xcb--compositing-p
+                            connection)))
+         (argb (and argb-visual compositing t))
          (depth (if argb 32 root-depth))
          (visual (or argb-visual 0))
          (colormap (and argb (xcb:generate-id connection)))
@@ -1553,8 +1573,12 @@ DATA is the X Expose event."
                    :height height)))
     (unless argb
       (slothbar--log-debug*
-       "Slothbar X bar %s: no 32-bit ARGB visual, using opaque background"
-       (slothbar-output bar)))
+       "Slothbar X bar %s: %s, using opaque background"
+       (slothbar-output bar)
+       (cond
+        ((not slothbar-xcb-bar-argb) "ARGB bar surface disabled")
+        ((not argb-visual) "no 32-bit ARGB visual")
+        (t "no compositing manager"))))
     (setf (slothbar-surface bar) surface)
     (push bar (slothbar-backend-bars backend))
     (slothbar--log-debug* "Slothbar window id: %s" id)

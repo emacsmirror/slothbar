@@ -112,6 +112,16 @@ Return VALUE."
                                 :plane-mask #xffffffff))))
     (vconcat (slot-value reply 'data))))
 
+(defun slothbar-smoke--pixel-alpha (data width height x y)
+  "Return the alpha byte at X,Y in ZPixmap DATA.
+WIDTH and HEIGHT describe the image."
+  (let* ((bytes-per-pixel (/ (length data) (* width height)))
+         (offset (+ (* (+ (* y width) x) bytes-per-pixel)
+                    (if (bound-and-true-p xcb:lsb)
+                        (1- bytes-per-pixel)
+                      0))))
+    (aref data offset)))
+
 (defun slothbar-smoke--set-bar-config (bar config)
   "Set BAR's config to CONFIG without relying on a preloaded setf."
   (aset bar (cl-struct-slot-offset 'slothbar 'config) config))
@@ -227,6 +237,16 @@ Return VALUE."
                                  (slothbar-xcb-window))
           (slothbar-smoke--check "created a background pixmap"
                                  (slothbar-backend-xcb-pixmap backend))
+          (let ((surface (slothbar-surface bar)))
+            (slothbar-smoke--check
+             "X compositing manager is detected"
+             (slothbar-backend-xcb--compositing-p
+              (slothbar-xcb-connection)))
+            (slothbar-smoke--check
+             "X bar uses an ARGB surface under a compositor"
+             (and (slothbar-backend-xcb-surface-argb surface)
+                  (= 32 (slothbar-backend-xcb-surface-depth surface))
+                  (slothbar-backend-xcb-surface-picture surface))))
           (let ((names (slothbar-backend-output-names backend)))
             (slothbar-smoke--record (format "X outputs: %S\n" names))
             (slothbar-smoke--check
@@ -267,6 +287,54 @@ Return VALUE."
                                   module
                                   (slothbar-backend-xcb-module-surfaces
                                    backend)))
+          ;; ARGB bar opacity and compositing keep text pixels opaque.
+          (let* ((surface (slothbar-surface bar))
+                 (window (slothbar-xcb-window))
+                 (layout (list (list (list 0 0) module)))
+                 (module-width (slothbar-module-width module))
+                 (old-config (slothbar-config bar)))
+            (when (slothbar-backend-xcb-surface-argb surface)
+              (slothbar-backend-show backend bar)
+              (slothbar-smoke--set-bar-config
+               bar (plist-put (copy-sequence old-config)
+                              :background-opacity 1.0))
+              (slothbar-backend-present backend bar nil nil)
+              (let ((data (slothbar-smoke--drawable-data
+                           window slothbar-width slothbar-height)))
+                (slothbar-smoke--check
+                 "X opaque bar background paints alpha 255"
+                 (= 255 (slothbar-smoke--pixel-alpha
+                         data slothbar-width slothbar-height 150 10))))
+              (slothbar-smoke--set-bar-config
+               bar (plist-put (copy-sequence old-config)
+                              :background-opacity 0.5))
+              (slothbar-backend-draw-module backend module)
+              (slothbar-backend-present backend bar layout nil)
+              (let* ((data (slothbar-smoke--drawable-data
+                            window slothbar-width slothbar-height))
+                     (outside (slothbar-smoke--pixel-alpha
+                               data slothbar-width slothbar-height 150 10))
+                     (module-bg (slothbar-smoke--pixel-alpha
+                                 data slothbar-width slothbar-height 0 0))
+                     (glyph-alpha
+                      (cl-loop for y below slothbar-height
+                               maximize
+                               (cl-loop for x below module-width
+                                        maximize
+                                        (slothbar-smoke--pixel-alpha
+                                         data slothbar-width slothbar-height
+                                         x y)))))
+                (slothbar-smoke--check
+                 "X translucent bar background paints alpha 128"
+                 (= 128 outside))
+                (slothbar-smoke--check
+                 "X translucent module background matches bar alpha"
+                 (= 128 module-bg))
+                (slothbar-smoke--check
+                 "X module text pixels remain opaque over translucent background"
+                 (> glyph-alpha (+ module-bg 64)))))
+            (slothbar-smoke--set-bar-config bar old-config)
+            (slothbar-backend-draw-module backend module))
           ;; Workspace scroll actions must dispatch through the core click path.
           (require 'slothbar-workspaces)
           (let* ((workspaces (slothbar-workspaces-create))
@@ -549,7 +617,45 @@ Return VALUE."
           (slothbar-smoke--check
            "module exit removed its surface"
            (null (gethash module
-                          (slothbar-backend-xcb-module-surfaces backend)))))
+                          (slothbar-backend-xcb-module-surfaces backend))))
+          ;; Fallback paths must use an opaque non-ARGB bar surface.
+          (let ((bar-fallback
+                 (slothbar-create :display-backend backend
+                                  :pixel-width slothbar-width
+                                  :pixel-height slothbar-height)))
+            (cl-letf (((symbol-function 'slothbar-backend-xcb--argb-visual)
+                       (lambda (_connection) nil)))
+              (slothbar--with-bar bar-fallback
+                (slothbar-backend-create-bar backend bar-fallback)))
+            (let ((surface (slothbar-surface bar-fallback)))
+              (slothbar-smoke--check
+               "X bar falls back to opaque surface without an ARGB visual"
+               (and surface
+                    (not (slothbar-backend-xcb-surface-argb surface))
+                    (not (= 32 (slothbar-backend-xcb-surface-depth surface)))
+                    (slothbar-backend-xcb-surface-picture surface))))
+            (slothbar--with-bar bar-fallback
+              (slothbar-backend-show backend bar-fallback)
+              (slothbar-backend-present backend bar-fallback nil nil)
+              (slothbar-backend-destroy-bar backend bar-fallback)))
+          (let ((bar-fallback
+                 (slothbar-create :display-backend backend
+                                  :pixel-width slothbar-width
+                                  :pixel-height slothbar-height)))
+            (cl-letf (((symbol-function
+                        'slothbar-backend-xcb--compositing-p)
+                       (lambda (_connection) nil)))
+              (slothbar--with-bar bar-fallback
+                (slothbar-backend-create-bar backend bar-fallback)))
+            (let ((surface (slothbar-surface bar-fallback)))
+              (slothbar-smoke--check
+               "X bar falls back to opaque surface without a compositor"
+               (and surface
+                    (not (slothbar-backend-xcb-surface-argb surface))
+                    (not (= 32 (slothbar-backend-xcb-surface-depth surface)))
+                    (slothbar-backend-xcb-surface-picture surface))))
+            (slothbar--with-bar bar-fallback
+              (slothbar-backend-destroy-bar backend bar-fallback))))
       (ignore-errors (slothbar-backend-destroy-bar backend bar))
       (slothbar-backend-close backend)
       (setq slothbar--backend nil
