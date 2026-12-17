@@ -3571,6 +3571,80 @@
   (let ((slothbar-popup-background-opacity 2.0))
     (should (= 255 (slothbar-popup--background-alpha)))))
 
+(ert-deftest slothbar-unit-background-opacity-default ()
+  "Background opacity defaults to fully opaque."
+  (should (boundp 'slothbar-background-opacity))
+  (should (= 1.0 (float slothbar-background-opacity))))
+
+(ert-deftest slothbar-unit-background-opacity-resolution ()
+  "Background opacity resolves from module, bar, and global settings."
+  (let* ((bar-global (slothbar-create :config nil))
+         (bar-half (slothbar-create :config '(:background-opacity 0.75)))
+         (bar-nil (slothbar-create :config '(:background-opacity nil)))
+         (bar-zero (slothbar-create :config '(:background-opacity 0.0)))
+         (bar-neg (slothbar-create :config '(:background-opacity -0.5)))
+         (bar-high (slothbar-create :config '(:background-opacity 2.0)))
+         (module (slothbar-module-create :name "opacity-module"))
+         (slothbar-background-opacity 0.4))
+    (should (= 0.4 (slothbar--effective-background-opacity bar-global)))
+    (should (= 0.4 (slothbar--effective-background-opacity nil)))
+    (should (= 0.75 (slothbar--effective-background-opacity bar-half)))
+    (should (= 0.4 (slothbar--effective-background-opacity bar-nil)))
+    (should (eql 0.0 (slothbar--effective-background-opacity bar-zero)))
+    (should (eql 0.0 (slothbar--effective-background-opacity bar-neg)))
+    (should (= 1.0 (slothbar--effective-background-opacity bar-high)))
+    (cl-letf (((symbol-function 'slothbar--module-background-opacity)
+               (lambda (m) (and (eq m module) 0.25))))
+      (should (= 0.25 (slothbar--effective-background-opacity
+                       bar-half module)))
+      (should (= 0.75 (slothbar--effective-background-opacity bar-half))))))
+
+(ert-deftest slothbar-unit-background-alpha-and-color ()
+  "Background opacity yields 8/16-bit alpha and an opacity-scaled color."
+  (let ((color (slothbar-color-from-plist
+                '(:red #x1234 :green #x5678 :blue #x9abc :alpha #xffff)))
+        (slothbar-background-opacity 0.5)
+        (bar (slothbar-create :config '(:background-opacity 0.25))))
+    (should (= 128 (slothbar--background-alpha nil)))
+    (should (= 64 (slothbar--background-alpha bar)))
+    (should (= #x8000 (slothbar--background-alpha-16 nil)))
+    (should (= #x4000 (slothbar--background-alpha-16 bar)))
+    (let ((scaled (slothbar--apply-background-opacity color 0.5)))
+      (should (= #x1234 (slothbar-color-rgb-red scaled)))
+      (should (= #x5678 (slothbar-color-rgb-green scaled)))
+      (should (= #x9abc (slothbar-color-rgb-blue scaled)))
+      (should (= #x8000 (slothbar-color-rgb-alpha scaled)))
+      (should (= #xffff (slothbar-color-rgb-alpha color))))
+    (should-not (slothbar--apply-background-opacity nil 0.5))))
+
+(ert-deftest slothbar-unit-background-color-for ()
+  "Bar and module colors are opacity-scaled without mutating stored colors."
+  (let* ((base (slothbar-color-from-plist
+                '(:red #x1111 :green #x2222 :blue #x3333 :alpha #xffff)))
+         (module-bg (slothbar-color-from-plist
+                     '(:red #x4444 :green #x5555 :blue #x6666 :alpha #xffff)))
+         (module (slothbar-module-create :name "background-color-module"))
+         (bar (slothbar-create
+               :config '(:background-opacity 0.5)
+               :module-list (list module)))
+         (slothbar-background-opacity 1.0))
+    (setf (slothbar-module-rgb-background-color
+           (slothbar-module-colors module))
+          module-bg)
+    (setf (slothbar-module-bar module) bar)
+    (cl-letf (((symbol-function 'slothbar--background-color)
+               (lambda () base)))
+      (let ((bar-color (slothbar--background-color-for bar))
+            (module-color (slothbar--module-background-color-for module)))
+        (should (= #x1111 (slothbar-color-rgb-red bar-color)))
+        (should (= #x8000 (slothbar-color-rgb-alpha bar-color)))
+        (should (= #x4444 (slothbar-color-rgb-red module-color)))
+        (should (= #x8000 (slothbar-color-rgb-alpha module-color)))
+        (should (= #xffff (slothbar-color-rgb-alpha module-bg)))
+        (should (eq module-bg
+                    (slothbar-module-rgb-background-color
+                     (slothbar-module-colors module))))))))
+
 (ert-deftest slothbar-unit-menu-fill-background-alpha ()
   "Menu background fills honor an explicit alpha byte."
   (let ((frame (make-string 4 0))

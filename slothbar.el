@@ -210,6 +210,14 @@ supported."
   :type 'integer
   :group 'slothbar)
 
+(defcustom slothbar-background-opacity 1.0
+  "Opacity for bar and module backgrounds.
+The value ranges from 0.0 (fully transparent) to 1.0 (fully opaque).
+Foreground text and icons are not affected.  A bar can override this
+with `:background-opacity' in `slothbar-bars'."
+  :type '(number :tag "Background opacity")
+  :group 'slothbar)
+
 (defcustom slothbar-preferred-display "eDP-1"
   "If multiple displays are connected:
 
@@ -272,8 +280,9 @@ Each entry is a plist with the following keys:
   Multiple entries may use `:each' to create multiple bars per output.
 - `:modules' is the module list or layout instructions for this bar.
   Omitted means use `slothbar-modules'; nil means an empty bar.
-- `:height', `:width', `:offset-x', `:offset-y', and `:bottom' override
-  the corresponding global geometry settings.
+- `:height', `:width', `:offset-x', `:offset-y', `:bottom', and
+  `:background-opacity' override the corresponding global settings for this
+  bar.
 
 Changing this variable while slothbar is running reconciles the bar list.
 Bars with a `:id' are updated in place; bars without one are matched by
@@ -351,6 +360,69 @@ enabled or disabled."
 (defun slothbar--background-color ()
   "Return the current background color as a `slothbar-color-rgb'."
   (slothbar-color-from-name (slothbar-util--find-background-color)))
+
+(defun slothbar--clamp-opacity (value)
+  "Return VALUE clamped to the numeric range 0.0 to 1.0 as a float."
+  (max 0.0 (min 1.0 (float value))))
+
+(defun slothbar--module-background-opacity (module)
+  "Return MODULE's own background opacity override, or nil.
+No per-module override is currently implemented.  This hook keeps the
+bar/global resolution path ready for module-level settings."
+  (ignore module)
+  nil)
+
+(defun slothbar--effective-background-opacity (bar &optional module)
+  "Return the effective background opacity for BAR and optional MODULE.
+MODULE may supply a per-module override in the future.  Otherwise BAR's
+`:background-opacity' config entry wins over `slothbar-background-opacity'."
+  (let* ((config (and bar (slothbar-config bar)))
+         (bar-value (and (plist-member config :background-opacity)
+                         (plist-get config :background-opacity)))
+         (module-value (and module
+                            (slothbar--module-background-opacity module)))
+         (value (or module-value bar-value slothbar-background-opacity 1.0)))
+    (slothbar--clamp-opacity value)))
+
+(defun slothbar--background-alpha (bar &optional module)
+  "Return BAR's effective background opacity as an 8-bit alpha value.
+MODULE is passed through to `slothbar--effective-background-opacity'."
+  (round (* 255 (slothbar--effective-background-opacity bar module))))
+
+(defun slothbar--background-alpha-16 (bar &optional module)
+  "Return BAR's effective background opacity as a 16-bit alpha value.
+MODULE is passed through to `slothbar--effective-background-opacity'."
+  (round (* #xffff (slothbar--effective-background-opacity bar module))))
+
+(defun slothbar--apply-background-opacity (color opacity)
+  "Return COLOR with its alpha scaled by OPACITY.
+COLOR is a `slothbar-color-rgb'.  OPACITY is clamped to 0.0..1.0.
+Return nil when COLOR is nil."
+  (when color
+    (slothbar-color-rgb-create
+     :red (slothbar-color-rgb-red color)
+     :green (slothbar-color-rgb-green color)
+     :blue (slothbar-color-rgb-blue color)
+     :alpha (round (* (slothbar-color-rgb-alpha color)
+                      (slothbar--clamp-opacity opacity))))))
+
+(defun slothbar--background-color-for (bar &optional module)
+  "Return the current background color with BAR's opacity applied.
+MODULE is passed through to `slothbar--effective-background-opacity'."
+  (slothbar--apply-background-opacity
+   (slothbar--background-color)
+   (slothbar--effective-background-opacity bar module)))
+
+(defun slothbar--module-background-color-for (module &optional bar)
+  "Return MODULE's background color with effective background opacity.
+BAR defaults to MODULE's owning bar.  MODULE's stored color is left
+unmodified so module-level opacity settings can be resolved separately."
+  (let* ((bar (or bar (slothbar-module--bar module)))
+         (colors (slothbar-module-colors module))
+         (color (or (slothbar-module-rgb-background-color colors)
+                    (slothbar--background-color))))
+    (slothbar--apply-background-opacity
+     color (slothbar--effective-background-opacity bar module))))
 
 (defun slothbar--foreground-color ()
   "Return the current foreground color as a `slothbar-color-rgb'."
