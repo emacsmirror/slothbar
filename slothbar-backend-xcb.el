@@ -83,6 +83,15 @@ has no suitable visual."
   :type 'boolean
   :group 'slothbar-backend-xcb)
 
+(defcustom slothbar-xcb-bar-argb t
+  "Use a 32-bit ARGB X11 bar surface when the server exposes a suitable visual.
+When a 32-bit TrueColor visual is available, slothbar creates an ARGB bar
+window, colormap, and backing picture so `slothbar-background-opacity' can be
+honored by a compositing manager.  When this is nil or no suitable visual is
+available, the bar falls back to an opaque root-depth window and background."
+  :type 'boolean
+  :group 'slothbar-backend-xcb)
+
 (cl-defstruct
     (slothbar-backend-xcb
      (:include slothbar-backend)
@@ -101,6 +110,11 @@ has no suitable visual."
   window
   gc
   pixmap
+  picture
+  depth
+  visual
+  colormap
+  argb
   (module-surfaces (make-hash-table :test 'eq) :type 'hash-table))
 
 (cl-defstruct
@@ -261,6 +275,11 @@ has no suitable visual."
   "Return the current foreground color as an X pixel."
   (slothbar-render-color->pixel (slothbar--foreground-color)))
 
+(defun slothbar-backend-xcb--argb-background-pixel (bar)
+  "Return BAR's background as a premultiplied 0xAARRGGBB pixel."
+  (slothbar-render-color->premultiplied-argb
+   (slothbar--background-color-for bar)))
+
 ;;; Struts and window geometry
 
 (defun slothbar-backend-xcb--surface (bar)
@@ -401,6 +420,20 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
       (slothbar--log-debug*
        "slothbar-refresh: configure window errors: %s" ecw))))
 
+(defun slothbar-backend-xcb--fill-argb-background
+    (surface bar x y width height)
+  "Fill SURFACE's ARGB picture with BAR's background color.
+X, Y, WIDTH, and HEIGHT describe the rectangle.  The background is
+written with `PictOp:Src' so translucent backgrounds do not accumulate
+alpha over previous contents."
+  (when-let* ((picture (slothbar-backend-xcb-surface-picture surface))
+              (backend (slothbar-backend-xcb-surface-backend surface))
+              (connection (slothbar-backend-xcb-connection backend)))
+    (slothbar-render-fill-argb-rectangle
+     connection picture
+     (slothbar--background-color-for bar)
+     x y width height 1.0 xcb:render:PictOp:Src)))
+
 (defun slothbar-backend-xcb--change-background (backend bar &optional color)
   "Change BAR's background pixel attribute in BACKEND with optional COLOR."
   (when-let* ((surface (slothbar-backend-xcb--surface bar)))
@@ -409,24 +442,50 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
            (window (slothbar-backend-xcb-surface-window surface))
            (gc (slothbar-backend-xcb-surface-gc surface))
            (pixmap (slothbar-backend-xcb-surface-pixmap surface)))
-      (xcb:+request connection
-          (make-instance 'xcb:ChangeWindowAttributes
-                         :window window
-                         :value-mask (logior xcb:CW:BackPixmap
-                                             xcb:CW:BackPixel)
-                         :background-pixmap xcb:BackPixmap:ParentRelative
-                         :background-pixel
-                         (or color (slothbar-backend-xcb--background-pixel))))
-      (xcb:+request-checked+request-check connection
-          (make-instance 'xcb:ChangeGC
-                         :gc gc
-                         :value-mask (logior xcb:GC:Background
-                                             xcb:GC:Foreground)
-                         :background (slothbar-backend-xcb--background-pixel)
-                         :foreground (slothbar-backend-xcb--background-pixel)))
-      (slothbar-render-fill-rectangle
-       connection gc pixmap
-       (plist-get geom :width) (plist-get geom :height)))))
+      (if (slothbar-backend-xcb-surface-argb surface)
+          (progn
+            (xcb:+request connection
+                (make-instance 'xcb:ChangeWindowAttributes
+                               :window window
+                               :value-mask (logior xcb:CW:BackPixmap
+                                                   xcb:CW:BackPixel)
+                               :background-pixmap xcb:BackPixmap:None
+                               :background-pixel
+                               (or (slothbar-backend-xcb--argb-background-pixel
+                                    bar)
+                                   0)))
+            (xcb:+request-checked+request-check connection
+                (make-instance 'xcb:ChangeGC
+                               :gc gc
+                               :value-mask (logior xcb:GC:Background
+                                                   xcb:GC:Foreground)
+                               :background
+                               (slothbar-backend-xcb--background-pixel)
+                               :foreground
+                               (slothbar-backend-xcb--background-pixel)))
+            (slothbar-backend-xcb--fill-argb-background
+             surface bar 0 0
+             (plist-get geom :width) (plist-get geom :height)))
+        (xcb:+request connection
+            (make-instance 'xcb:ChangeWindowAttributes
+                           :window window
+                           :value-mask (logior xcb:CW:BackPixmap
+                                               xcb:CW:BackPixel)
+                           :background-pixmap xcb:BackPixmap:ParentRelative
+                           :background-pixel
+                           (or color (slothbar-backend-xcb--background-pixel))))
+        (xcb:+request-checked+request-check connection
+            (make-instance 'xcb:ChangeGC
+                           :gc gc
+                           :value-mask (logior xcb:GC:Background
+                                               xcb:GC:Foreground)
+                           :background
+                           (slothbar-backend-xcb--background-pixel)
+                           :foreground
+                           (slothbar-backend-xcb--background-pixel)))
+        (slothbar-render-fill-rectangle
+         connection gc pixmap
+         (plist-get geom :width) (plist-get geom :height))))))
 
 (defun slothbar-backend-xcb--configure-wm-hints (backend bar)
   "Configure BAR's icccm and ewmh hints on BACKEND."
@@ -487,6 +546,31 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
                       (> (cadr span) x)))
                damage)))
 
+(defun slothbar-backend-xcb--copy-bar-damage
+    (connection pixmap window gc bar-width bar-height damage)
+  "Copy PIXMAP to WINDOW on CONNECTION for DAMAGE.
+BAR-WIDTH and BAR-HEIGHT describe the full bar.  A nil DAMAGE copies the
+whole bar.  Otherwise only each damaged horizontal span is copied."
+  (if (null damage)
+      (xcb:+request connection
+          (make-instance 'xcb:CopyArea
+                         :src-drawable pixmap
+                         :dst-drawable window
+                         :gc gc
+                         :src-x 0 :src-y 0 :dst-x 0 :dst-y 0
+                         :width bar-width :height bar-height))
+    (dolist (segment damage)
+      (pcase-let ((`(,left ,right) segment))
+        (xcb:+request connection
+            (make-instance 'xcb:CopyArea
+                           :src-drawable pixmap
+                           :dst-drawable window
+                           :gc gc
+                           :src-x left :src-y 0
+                           :dst-x left :dst-y 0
+                           :width (- right left)
+                           :height bar-height))))))
+
 (cl-defmethod slothbar-backend-present
     ((backend slothbar-backend-xcb) (bar slothbar) layout damage)
   "Draw LAYOUT into BAR and update its X window in BACKEND."
@@ -498,48 +582,62 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
            (window (slothbar-backend-xcb-surface-window surface))
            (gc (slothbar-backend-xcb-surface-gc surface))
            (pixmap (slothbar-backend-xcb-surface-pixmap surface))
+           (argb (slothbar-backend-xcb-surface-argb surface))
            (module-surfaces
             (slothbar-backend-xcb-surface-module-surfaces surface)))
-      (if (null damage)
-          (xcb:+request connection
-              (make-instance 'xcb:CopyArea
-                             :src-drawable pixmap
-                             :dst-drawable window
-                             :gc gc
-                             :src-x 0 :src-y 0 :dst-x 0 :dst-y 0
-                             :width bar-width :height bar-height))
-        (dolist (segment damage)
-          (pcase-let ((`(,left ,right) segment))
-            (xcb:+request connection
-                (make-instance 'xcb:CopyArea
-                               :src-drawable pixmap
-                               :dst-drawable window
-                               :gc gc
-                               :src-x left :src-y 0
-                               :dst-x left :dst-y 0
-                               :width (- right left)
-                               :height bar-height)))))
-      (dolist (placement layout)
-        (pcase-let* ((`((,x ,y) ,m) placement)
-                     (width (slothbar-module-width m))
-                     (module-surface (gethash m module-surfaces)))
-          (when (and module-surface
-                     (slothbar-backend-xcb--module-surface-pixmap
-                      module-surface)
-                     (slothbar-backend-xcb--damage-intersects-p
-                      x width damage))
-            (xcb:+request connection
-                (make-instance 'xcb:CopyArea
-                               :src-drawable
-                               (slothbar-backend-xcb--module-surface-pixmap
-                                module-surface)
-                               :dst-drawable window
-                               :gc (slothbar-backend-xcb--module-surface-gc
-                                    module-surface)
-                               :src-x 0 :src-y 0 :dst-x x :dst-y y
-                               :width width
-                               :height bar-height)))
-          (slothbar-module-reposition m x y)))
+      (if argb
+          (progn
+            ;; Restore the translucent bar background under the changed spans,
+            ;; then composite opaque RGB24 module pictures over it.  Module
+            ;; surfaces are converted to ARGB in a later step.
+            (if (null damage)
+                (slothbar-backend-xcb--fill-argb-background
+                 surface bar 0 0 bar-width bar-height)
+              (dolist (segment damage)
+                (pcase-let ((`(,left ,right) segment))
+                  (slothbar-backend-xcb--fill-argb-background
+                   surface bar left 0 (- right left) bar-height))))
+            (dolist (placement layout)
+              (pcase-let* ((`((,x ,y) ,m) placement)
+                           (width (slothbar-module-width m))
+                           (module-surface (gethash m module-surfaces)))
+                (when (and module-surface
+                           (slothbar-backend-xcb--module-surface-picture
+                            module-surface)
+                           (slothbar-backend-xcb--damage-intersects-p
+                            x width damage))
+                  (slothbar-render-composite-argb-picture
+                   connection
+                   (slothbar-backend-xcb--module-surface-picture
+                    module-surface)
+                   (slothbar-backend-xcb-surface-picture surface)
+                   x y width bar-height))
+                (slothbar-module-reposition m x y)))
+            (slothbar-backend-xcb--copy-bar-damage
+             connection pixmap window gc bar-width bar-height damage))
+        (slothbar-backend-xcb--copy-bar-damage
+         connection pixmap window gc bar-width bar-height damage)
+        (dolist (placement layout)
+          (pcase-let* ((`((,x ,y) ,m) placement)
+                       (width (slothbar-module-width m))
+                       (module-surface (gethash m module-surfaces)))
+            (when (and module-surface
+                       (slothbar-backend-xcb--module-surface-pixmap
+                        module-surface)
+                       (slothbar-backend-xcb--damage-intersects-p
+                        x width damage))
+              (xcb:+request connection
+                  (make-instance 'xcb:CopyArea
+                                 :src-drawable
+                                 (slothbar-backend-xcb--module-surface-pixmap
+                                  module-surface)
+                                 :dst-drawable window
+                                 :gc (slothbar-backend-xcb--module-surface-gc
+                                      module-surface)
+                                 :src-x 0 :src-y 0 :dst-x x :dst-y y
+                                 :width width
+                                 :height bar-height)))
+            (slothbar-module-reposition m x y))))
       (xcb:flush connection))))
 
 ;;; Module pixel resources
@@ -555,7 +653,6 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
   "Give BACKEND the pixel resources MODULE needs to draw."
   (when-let* ((table (slothbar-backend-xcb--module-surface-table module)))
     (pcase-let* ((bar (slothbar-module--bar module))
-           (bar-surface (slothbar-surface bar))
            (connection (slothbar-backend-xcb-connection backend))
            (pixmap (xcb:generate-id connection))
            (gc (xcb:generate-id connection))
@@ -569,9 +666,7 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
              (xcb:+request-checked+request-check connection
                  (make-instance 'xcb:CreateGC
                                 :cid gc
-                                :drawable
-                                (slothbar-backend-xcb-surface-window
-                                 bar-surface)
+                                :drawable pixmap
                                 :value-mask (logior xcb:GC:Background
                                                     xcb:GC:Foreground
                                                     xcb:GC:GraphicsExposures)
@@ -1340,25 +1435,49 @@ DATA is the X Expose event."
   "Create BAR's dock window and pixel resources on BACKEND."
   (let* ((connection (slothbar-backend-xcb-connection backend))
          (background-pixel (slothbar-backend-xcb--background-pixel))
+         (parent (slothbar-backend-xcb--root-window-id backend))
+         (root-depth (slot-value
+                      (xcb:+request-unchecked+reply
+                          connection
+                        (make-instance 'xcb:GetGeometry
+                                       :drawable parent))
+                      'depth))
+         (argb-visual (when slothbar-xcb-bar-argb
+                        (slothbar-backend-xcb--argb-visual connection)))
+         (argb (and argb-visual t))
+         (depth (if argb 32 root-depth))
+         (visual (or argb-visual 0))
+         (colormap (and argb (xcb:generate-id connection)))
          (id (xcb:generate-id connection))
+         (gc (xcb:generate-id connection))
+         (pixmap (xcb:generate-id connection))
          (surface (slothbar-backend-xcb-surface--make
                    :backend backend
                    :bar bar
                    :window id
-                   :gc (xcb:generate-id connection)
-                   :pixmap (xcb:generate-id connection)))
+                   :gc gc
+                   :pixmap pixmap
+                   :depth depth
+                   :visual visual
+                   :colormap colormap
+                   :argb argb))
          (geom (slothbar-backend-xcb--bar-geometry bar))
          (width (plist-get geom :width))
-         (height (plist-get geom :height))
-         (parent (slothbar-backend-xcb--root-window-id backend))
-         (depth (slot-value (xcb:+request-unchecked+reply
-                                connection
-                                (make-instance 'xcb:GetGeometry
-                                               :drawable parent))
-                            'depth)))
+         (height (plist-get geom :height)))
+    (unless argb
+      (slothbar--log-debug*
+       "Slothbar X bar %s: no 32-bit ARGB visual, using opaque background"
+       (slothbar-output bar)))
     (setf (slothbar-surface bar) surface)
     (push bar (slothbar-backend-bars backend))
     (slothbar--log-debug* "Slothbar window id: %s" id)
+    (when colormap
+      (xcb:+request connection
+          (make-instance 'xcb:CreateColormap
+                         :alloc xcb:ColormapAlloc:None
+                         :mid colormap
+                         :window parent
+                         :visual visual)))
     (xcb:+request connection
         (make-instance 'xcb:CreateWindow
                        :depth depth
@@ -1371,13 +1490,26 @@ DATA is the X Expose event."
                        :height height
                        :border-width 1
                        :class xcb:WindowClass:InputOutput
-                       :visual 0
-                       :value-mask (logior xcb:CW:BackPixmap
-                                           (if background-pixel
-                                               xcb:CW:BackPixel 0)
+                       :visual visual
+                       :value-mask (logior (if argb
+                                               (logior xcb:CW:BackPixel
+                                                       xcb:CW:BorderPixel
+                                                       xcb:CW:Colormap)
+                                             (logior xcb:CW:BackPixmap
+                                                     (if background-pixel
+                                                         xcb:CW:BackPixel
+                                                       0)))
                                            xcb:CW:EventMask)
-                       :background-pixmap xcb:BackPixmap:ParentRelative
-                       :background-pixel background-pixel
+                       :background-pixmap (if argb
+                                              xcb:BackPixmap:None
+                                            xcb:BackPixmap:ParentRelative)
+                       :background-pixel (if argb
+                                              (or (slothbar-backend-xcb--argb-background-pixel
+                                                   bar)
+                                                  0)
+                                            background-pixel)
+                       :border-pixel 0
+                       :colormap (or colormap 0)
                        :event-mask (logior xcb:EventMask:Exposure
                                            xcb:EventMask:KeyPress
                                            xcb:EventMask:ButtonPress
@@ -1403,13 +1535,18 @@ DATA is the X Expose event."
                        :window id
                        :data `(,xcb:Atom:_NET_WM_STATE_STICKY
                                ,xcb:Atom:_NET_WM_STATE_ABOVE)))
-    (slothbar-render-create-pixmap connection
-                                   (slothbar-backend-xcb-surface-pixmap surface)
-                                   width height)
+    (if argb
+        (progn
+          (slothbar-render-create-argb-pixmap connection pixmap width height)
+          (setf (slothbar-backend-xcb-surface-picture surface)
+                (slothbar-render-create-argb-picture connection pixmap)))
+      (slothbar-render-create-pixmap connection pixmap width height)
+      (setf (slothbar-backend-xcb-surface-picture surface)
+            (slothbar-render-create-picture connection pixmap)))
     (let ((egc
            (xcb:+request-checked+request-check connection
                (make-instance 'xcb:CreateGC
-                              :cid (slothbar-backend-xcb-surface-gc surface)
+                              :cid gc
                               :drawable id
                               :value-mask (logior xcb:GC:Background
                                                   xcb:GC:Foreground)
@@ -1418,11 +1555,10 @@ DATA is the X Expose event."
                               :foreground
                               (slothbar-backend-xcb--foreground-pixel)))))
       (slothbar--log-debug* "slothbar init create gc errors: %s" egc))
-    (slothbar-render-fill-rectangle
-     connection
-     (slothbar-backend-xcb-surface-gc surface)
-     (slothbar-backend-xcb-surface-pixmap surface)
-     width height)
+    (if argb
+        (slothbar-backend-xcb--fill-argb-background
+         surface bar 0 0 width height)
+      (slothbar-render-fill-rectangle connection gc pixmap width height))
     (xcb:flush connection)
     surface))
 
@@ -1433,13 +1569,25 @@ DATA is the X Expose event."
          (surface (slothbar-surface bar)))
     (when (and connection surface)
       (let ((window (slothbar-backend-xcb-surface-window surface))
-            (gc (slothbar-backend-xcb-surface-gc surface)))
+            (gc (slothbar-backend-xcb-surface-gc surface))
+            (picture (slothbar-backend-xcb-surface-picture surface))
+            (pixmap (slothbar-backend-xcb-surface-pixmap surface))
+            (colormap (slothbar-backend-xcb-surface-colormap surface)))
         (when window
           (xcb:+request connection
               (make-instance 'xcb:UnmapWindow :window window)))
+        (when picture
+          (xcb:+request connection
+              (make-instance 'xcb:render:FreePicture :picture picture)))
         (when gc
           (xcb:+request connection
               (make-instance 'xcb:FreeGC :gc gc)))
+        (when pixmap
+          (xcb:+request connection
+              (make-instance 'xcb:FreePixmap :pixmap pixmap)))
+        (when colormap
+          (xcb:+request connection
+              (make-instance 'xcb:FreeColormap :cmap colormap)))
         (when window
           (xcb:+request-checked+request-check connection
               (make-instance 'xcb:DestroyWindow :window window))))
