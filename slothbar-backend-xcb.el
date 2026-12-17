@@ -941,27 +941,7 @@ Render round-trip."
 (defun slothbar-backend-xcb--rgba->argb (data &optional opacity)
   "Convert straight RGBA DATA to premultiplied ARGB ZPixmap bytes.
 OPACITY defaults to 1.0."
-  (let ((out (make-string (length data) 0))
-        (lsb (bound-and-true-p xcb:lsb))
-        (opacity (max 0.0 (min 1.0 (float (or opacity 1.0))))))
-    (cl-loop for src from 0 below (length data) by 4
-             for dst = src do
-             (let* ((alpha (round (* (aref data (+ src 3)) opacity)))
-                    (red (aref data src))
-                    (green (aref data (1+ src)))
-                    (blue (aref data (+ src 2))))
-               (if lsb
-                   (progn
-                     (aset out dst (/ (* blue alpha) 255))
-                     (aset out (1+ dst) (/ (* green alpha) 255))
-                     (aset out (+ dst 2) (/ (* red alpha) 255))
-                     (aset out (+ dst 3) alpha))
-                 (progn
-                   (aset out dst alpha)
-                   (aset out (1+ dst) (/ (* red alpha) 255))
-                   (aset out (+ dst 2) (/ (* green alpha) 255))
-                   (aset out (+ dst 3) (/ (* blue alpha) 255))))))
-    out))
+  (slothbar-render-rgba->premultiplied-argb data opacity))
 
 (defun slothbar-backend-xcb--rgba->zpixmap (data)
   "Convert straight RGBA DATA to ZPixmap bytes for the X server."
