@@ -424,6 +424,35 @@ unmodified so module-level opacity settings can be resolved separately."
     (slothbar--apply-background-opacity
      color (slothbar--effective-background-opacity bar module))))
 
+(defun slothbar--invalidate-bar-background (bar)
+  "Mark BAR so its next redraw repaints backgrounds and modules.
+Clearing BAR's placements forces a full-frame present.  Marking its
+modules for refresh makes them redraw with the current background
+opacity and color."
+  (when (slothbar-p bar)
+    (setf (slothbar-placements bar) nil)
+    (dolist (module (or (slothbar-module-list bar) slothbar--modules))
+      (when (slothbar-module-p module)
+        (setf (slothbar-module-needs-refresh? module) t)))))
+
+(defun slothbar--invalidate-backgrounds (&optional bars)
+  "Invalidate bar and module backgrounds for BARS and redraw.
+BARS defaults to all active bars.  When slothbar is enabled the
+invalidation triggers an immediate refresh."
+  (let ((bars (or bars
+                  slothbar--bars
+                  (and slothbar--bar (list slothbar--bar)))))
+    (dolist (bar bars)
+      (slothbar--invalidate-bar-background bar))
+    (when slothbar--enabled
+      (slothbar-refresh-modules))))
+
+(defun slothbar--watch-background-opacity (_symbol _newval operation where)
+  "Invalidate bar backgrounds when `slothbar-background-opacity' changes.
+OPERATION and WHERE filter for direct sets."
+  (when (and (eq operation 'set) (null where))
+    (slothbar--invalidate-backgrounds)))
+
 (defun slothbar--foreground-color ()
   "Return the current foreground color as a `slothbar-color-rgb'."
   (slothbar-color-from-name (slothbar-util--find-foreground-color)))
@@ -516,7 +545,8 @@ Remap colors in every bar and refresh the display."
                         background
                         (slothbar-module-rgb-foreground-color colors)
                         foreground
-                        (slothbar-module-needs-refresh? m) t))))))))
+                        (slothbar-module-needs-refresh? m) t))))
+            (slothbar--invalidate-bar-background bar)))))
     (run-with-idle-timer
      0 nil
      (lambda ()
@@ -604,6 +634,7 @@ When BAR is non-nil, only that bar is refreshed."
       (dolist (bar bars)
         (slothbar--with-bar bar
           (slothbar--refresh-bar-font-px-sizes bar)
+          (setf (slothbar-placements bar) nil)
           (dolist (m (slothbar-module-list bar))
             (when (slothbar-module-p m)
               (setf (slothbar-module-needs-refresh? m) t
@@ -1136,6 +1167,10 @@ changes.  Recreate only the BACKEND surface/modules that actually changed."
           ;; resolved output object for Wayland; otherwise retain it.
           (setf (slothbar-output bar) output))
         (slothbar--refresh-bar-font-px-sizes bar)
+        (when (and (not (equal old-config config))
+                   (not surface-changed)
+                   (not modules-changed))
+          (slothbar--invalidate-bar-background bar))
         (when (or surface-changed modules-changed)
           ;; The new modules may be laid out differently, and any reused
           ;; backend frame may have been cleared; force a full redraw.
@@ -1313,6 +1348,8 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
     (add-variable-watcher 'slothbar-modules #'slothbar--watch-slothbar-modules)
     (add-variable-watcher 'slothbar-bars #'slothbar--watch-slothbar-bars)
     (add-variable-watcher 'slothbar--modules #'slothbar--watch-modules)
+    (add-variable-watcher 'slothbar-background-opacity
+                          #'slothbar--watch-background-opacity)
     (slothbar-show)
     (slothbar-refresh-modules)
     (setq slothbar--enabled t)
@@ -1401,6 +1438,8 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
   (remove-variable-watcher 'slothbar-modules #'slothbar--watch-slothbar-modules)
   (remove-variable-watcher 'slothbar-bars #'slothbar--watch-slothbar-bars)
   (remove-variable-watcher 'slothbar--modules #'slothbar--watch-modules)
+  (remove-variable-watcher 'slothbar-background-opacity
+                           #'slothbar--watch-background-opacity)
   (when (fboundp 'slothbar-popup-close-all)
     (slothbar-popup-close-all))
   (dolist (bar slothbar--bars)

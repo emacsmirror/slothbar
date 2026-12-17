@@ -1273,6 +1273,8 @@
          (slothbar--bars (list bar-a bar-b))
          (slothbar--enabled t)
          (refreshed nil))
+    (setf (slothbar-placements bar-a) :a
+          (slothbar-placements bar-b) :b)
     (cl-letf (((symbol-function 'slothbar--background-color)
                (lambda () 'background))
               ((symbol-function 'slothbar--foreground-color)
@@ -1292,7 +1294,9 @@
                    (slothbar-module-colors module))
                   'foreground))
       (should (slothbar-module-needs-refresh? module)))
-    (should refreshed)))
+    (should refreshed)
+    (should-not (slothbar-placements bar-a))
+    (should-not (slothbar-placements bar-b))))
 
 (ert-deftest slothbar-unit-multi-bar-pointer-routing ()
   "Pointer motion and clicks are routed to the bar that received them."
@@ -4416,6 +4420,95 @@
        'conn 11 22 3 4 5 6 7 8 xcb:render:PictOp:Src)
       (should (= xcb:render:PictOp:Src
                  (slot-value (car composited) 'op))))))
+
+(ert-deftest slothbar-unit-background-opacity-watcher ()
+  "Changing background opacity invalidates bars and triggers a refresh."
+  (let* ((backend (make-slothbar-unit-present-backend :kind 'test))
+         (module (slothbar-module-create :name "opacity" :width 10))
+         (bar (slothbar-create :display-backend backend
+                               :module-list (list module)
+                               :pixel-width 100 :pixel-height 20))
+         (slothbar--bars (list bar))
+         (slothbar--bar bar)
+         (slothbar--enabled t)
+         (refreshed 0))
+    (setf (slothbar-placements bar) (list (list (list 0 0) module)))
+    (cl-letf (((symbol-function 'slothbar-refresh-modules)
+               (lambda (&optional _modules _bar)
+                 (setq refreshed (1+ refreshed)))))
+      (slothbar--watch-background-opacity
+       'slothbar-background-opacity 0.5 'set nil)
+      (should (= 1 refreshed))
+      (should-not (slothbar-placements bar))
+      (should (slothbar-module-needs-refresh? module))
+      (setq refreshed 0)
+      (setf (slothbar-placements bar) :keep
+            (slothbar-module-needs-refresh? module) nil)
+      (slothbar--watch-background-opacity
+       'slothbar-background-opacity 0.5 'let nil)
+      (should (= 0 refreshed))
+      (should (eq :keep (slothbar-placements bar)))
+      (should-not (slothbar-module-needs-refresh? module)))))
+
+(ert-deftest slothbar-unit-update-bar-background-invalidation ()
+  "A background-only config change invalidates bar and module backgrounds."
+  (let* ((slothbar-modules nil)
+         (backend (make-slothbar-unit-backend :kind 'test))
+         (module (slothbar-module-create :name "opacity-module" :width 10))
+         (bar (slothbar-create
+               :id '("main" "A")
+               :config '(:id "main" :output "A" :width 100 :height 20
+                         :offset-x 0 :offset-y 0 :background-opacity 1.0)
+               :output "A" :pixel-width 100 :pixel-height 20
+               :x-offset 0 :y-offset 0 :module-list (list module)))
+         (slothbar--enabled nil)
+         (spec (list
+                :config '(:id "main" :output "A" :width 100 :height 20
+                          :offset-x 0 :offset-y 0 :background-opacity 0.5)
+                :index 0 :output "A")))
+    (setf (slothbar-placements bar) (list (list (list 0 0) module))
+          (slothbar-module-needs-refresh? module) nil)
+    (cl-letf (((symbol-function 'slothbar--find-display-geometry)
+               (lambda (_display)
+                 '((x-offset . 0) (y-offset . 0)
+                   (width . 1000) (height . 700)))))
+      (should (slothbar--update-bar backend bar spec)))
+    (should-not (slothbar-placements bar))
+    (should (slothbar-module-needs-refresh? module))))
+
+(ert-deftest slothbar-unit-xcb-bar-surface-resize ()
+  "Resizing an ARGB bar surface recreates its pixmap and picture."
+  (require 'slothbar-backend-xcb)
+  (let* ((backend (slothbar-backend-xcb--make :kind 'xcb
+                                               :connection 'conn))
+         (surface (slothbar-backend-xcb-surface--make
+                   :backend backend
+                   :pixmap 11 :picture 12 :argb t
+                   :width 10 :height 20))
+         (requests nil)
+         (created-pixmap nil)
+         (next-id 0))
+    (cl-letf (((symbol-function 'xcb:generate-id)
+               (lambda (_c) (setq next-id (1+ next-id)) (+ 100 next-id)))
+              ((symbol-function 'xcb:-+request)
+               (lambda (_c request) (push request requests)))
+              ((symbol-function 'slothbar-render-create-argb-pixmap)
+               (lambda (_c id w h) (setq created-pixmap (list id w h))))
+              ((symbol-function 'slothbar-render-create-argb-picture)
+               (lambda (_c pmap)
+                 (should (= 101 pmap))
+                 200)))
+      (slothbar-backend-xcb--resize-bar-surface surface 30 40)
+      (should (equal created-pixmap '(101 30 40)))
+      (should (= 200 (slothbar-backend-xcb-surface-picture surface)))
+      (should (= 101 (slothbar-backend-xcb-surface-pixmap surface)))
+      (should (= 30 (slothbar-backend-xcb-surface-width surface)))
+      (should (= 40 (slothbar-backend-xcb-surface-height surface)))
+      (should (= 2 (length requests)))
+      (setq requests nil created-pixmap nil)
+      (slothbar-backend-xcb--resize-bar-surface surface 30 40)
+      (should-not requests)
+      (should-not created-pixmap))))
 
 (provide 'slothbar-unit-test)
 ;;; slothbar-unit-test.el ends here
