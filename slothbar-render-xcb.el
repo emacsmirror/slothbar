@@ -227,7 +227,7 @@ color alpha before premultiplied blending with OP."
   "Create a pen for sketching glyphs.
 C the connection
 COLOR the pen color, a `slothbar-color-rgb'"
-  (let* ((color (slothbar-render-color->xcb color))
+  (let* ((color (slothbar-render-color->premultiplied-xcb color))
          (fmt (slothbar-render--format
                c xcb:renderutil:PICT_STANDARD:ARGB_32))
          (pmap (xcb:generate-id c)))
@@ -242,7 +242,7 @@ COLOR the pen color, a `slothbar-color-rgb'"
                          :repeat xcb:render:Repeat:Normal))
       (xcb:+request c
           (make-instance 'xcb:render:FillRectangles
-                         :op xcb:render:PictOp:Over
+                         :op xcb:render:PictOp:Src
                          :dst picture
                          :color color
                          :rects `(,(make-instance 'xcb:RECTANGLE
@@ -294,13 +294,15 @@ xcb-renderutil."
    c pmap xcb:renderutil:PICT_STANDARD:ARGB_32))
 
 (cl-defun slothbar-render-composite-argb-picture
-    (c src dst x y width height &optional (src-x 0) (src-y 0))
-  "Composite SRC onto DST with PictOp:Over on C.
-Copy WIDTH by HEIGHT pixels from SRC at SRC-X, SRC-Y to DST at X, Y."
+    (c src dst x y width height &optional (src-x 0) (src-y 0)
+       (op xcb:render:PictOp:Over))
+  "Composite SRC onto DST with OP on C.
+OP defaults to `PictOp:Over'.  Copy WIDTH by HEIGHT pixels from SRC at
+SRC-X, SRC-Y to DST at X, Y."
   (xcb:+request
    c
    (make-instance 'xcb:render:Composite
-                  :op xcb:render:PictOp:Over
+                  :op op
                   :src src
                   :mask 0
                   :dst dst

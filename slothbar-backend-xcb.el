@@ -149,7 +149,8 @@ available, the bar falls back to an opaque root-depth window and background."
   gs
   cache
   width
-  height)
+  height
+  argb)
 
 (defun slothbar-backend-xcb--current-surface ()
   "Return the current bar's xcb surface, if any."
@@ -588,8 +589,10 @@ whole bar.  Otherwise only each damaged horizontal span is copied."
       (if argb
           (progn
             ;; Restore the translucent bar background under the changed spans,
-            ;; then composite opaque RGB24 module pictures over it.  Module
-            ;; surfaces are converted to ARGB in a later step.
+            ;; then replace it with each ARGB module picture.  Using `Src' for
+            ;; modules makes a module background cover the bar background in
+            ;; its rectangle instead of compositing both translucent layers
+            ;; and making the overlap more opaque.
             (if (null damage)
                 (slothbar-backend-xcb--fill-argb-background
                  surface bar 0 0 bar-width bar-height)
@@ -602,6 +605,7 @@ whole bar.  Otherwise only each damaged horizontal span is copied."
                            (width (slothbar-module-width m))
                            (module-surface (gethash m module-surfaces)))
                 (when (and module-surface
+                           (> width 0)
                            (slothbar-backend-xcb--module-surface-picture
                             module-surface)
                            (slothbar-backend-xcb--damage-intersects-p
@@ -611,7 +615,8 @@ whole bar.  Otherwise only each damaged horizontal span is copied."
                    (slothbar-backend-xcb--module-surface-picture
                     module-surface)
                    (slothbar-backend-xcb-surface-picture surface)
-                   x y width bar-height))
+                   x y width bar-height
+                   0 0 xcb:render:PictOp:Src))
                 (slothbar-module-reposition m x y)))
             (slothbar-backend-xcb--copy-bar-damage
              connection pixmap window gc bar-width bar-height damage))
@@ -648,20 +653,36 @@ whole bar.  Otherwise only each damaged horizontal span is copied."
     (when-let* ((surface (and bar (slothbar-surface bar))))
       (slothbar-backend-xcb-surface-module-surfaces surface))))
 
+(defun slothbar-backend-xcb--fill-argb-module-background
+    (connection surface module bar width height)
+  "Fill module SURFACE's ARGB picture on CONNECTION with MODULE's background.
+BAR supplies the opacity context, and WIDTH and HEIGHT describe the
+surface.  The background uses `PictOp:Src' so redraws replace the
+previous pixels instead of accumulating alpha."
+  (when-let* ((picture (slothbar-backend-xcb--module-surface-picture surface))
+              (color (slothbar--module-background-color-for module bar)))
+    (slothbar-render-fill-argb-rectangle
+     connection picture color 0 0 width height 1.0 xcb:render:PictOp:Src)))
+
 (cl-defmethod slothbar-backend-add-module
     ((backend slothbar-backend-xcb) (module slothbar-module))
   "Give BACKEND the pixel resources MODULE needs to draw."
   (when-let* ((table (slothbar-backend-xcb--module-surface-table module)))
     (pcase-let* ((bar (slothbar-module--bar module))
-           (connection (slothbar-backend-xcb-connection backend))
-           (pixmap (xcb:generate-id connection))
-           (gc (xcb:generate-id connection))
-           ((cl-struct slothbar-module width colors) module)
-           (height (slothbar-backend-xcb--bar-height bar))
-           (background-pixel
-            (slothbar-render-color->pixel
-             (slothbar-module-rgb-background-color colors))))
-      (slothbar-render-create-pixmap connection pixmap width height)
+                 (bar-surface (slothbar-surface bar))
+                 (argb (and bar-surface
+                            (slothbar-backend-xcb-surface-argb bar-surface)))
+                 (connection (slothbar-backend-xcb-connection backend))
+                 (pixmap (xcb:generate-id connection))
+                 (gc (xcb:generate-id connection))
+                 ((cl-struct slothbar-module width colors) module)
+                 (height (slothbar-backend-xcb--bar-height bar))
+                 (background-pixel
+                  (slothbar-render-color->pixel
+                   (slothbar-module-rgb-background-color colors))))
+      (if argb
+          (slothbar-render-create-argb-pixmap connection pixmap width height)
+        (slothbar-render-create-pixmap connection pixmap width height))
       (let ((egc
              (xcb:+request-checked+request-check connection
                  (make-instance 'xcb:CreateGC
@@ -675,18 +696,25 @@ whole bar.  Otherwise only each damaged horizontal span is copied."
                                 :graphics-exposures 0))))
         (slothbar--log-debug* "create %s gc, errors %s"
                               (slothbar-module-name module) egc))
-      (slothbar-render-fill-rectangle connection gc pixmap width height)
-      (puthash module
-               (slothbar-backend-xcb--module-surface-create
-                :pixmap pixmap
-                :picture (slothbar-render-create-picture connection pixmap)
-                :pens (make-hash-table :test 'equal)
-                :gc gc
-                :gs (slothbar-render-create-glyphset connection)
-                :cache (make-hash-table :test 'equal)
-                :width width
-                :height height)
-               table))))
+      (let ((surface
+             (slothbar-backend-xcb--module-surface-create
+              :pixmap pixmap
+              :picture (if argb
+                           (slothbar-render-create-argb-picture
+                            connection pixmap)
+                         (slothbar-render-create-picture connection pixmap))
+              :pens (make-hash-table :test 'equal)
+              :gc gc
+              :gs (slothbar-render-create-glyphset connection)
+              :cache (make-hash-table :test 'equal)
+              :width width
+              :height height
+              :argb argb)))
+        (if argb
+            (slothbar-backend-xcb--fill-argb-module-background
+             connection surface module bar width height)
+          (slothbar-render-fill-rectangle connection gc pixmap width height))
+        (puthash module surface table)))))
 
 (cl-defmethod slothbar-backend-draw-module
     ((backend slothbar-backend-xcb) (module slothbar-module))
@@ -758,10 +786,11 @@ whole bar.  Otherwise only each damaged horizontal span is copied."
 A refreshed module may keep the same width while its text shrinks, so the
 pixmap is always refilled with the module background.
 This is done in the xcb BACKEND."
-  (let* ((width (slothbar-module-width module))
-         (height (slothbar-backend-xcb--bar-height
-                  (slothbar-module--bar module)))
+  (let* ((bar (slothbar-module--bar module))
+         (width (slothbar-module-width module))
+         (height (slothbar-backend-xcb--bar-height bar))
          (connection (slothbar-backend-xcb-connection backend))
+         (argb (slothbar-backend-xcb--module-surface-argb surface))
          (colors (slothbar-module-colors module))
          (background-pixel
           (slothbar-render-color->pixel
@@ -784,27 +813,35 @@ This is done in the xcb BACKEND."
           (xcb:+request connection
               (make-instance 'xcb:FreePixmap :pixmap pixmap)))
         (let ((new-pixmap (xcb:generate-id connection)))
-          (slothbar-render-create-pixmap connection new-pixmap
-                                         width height)
+          (if argb
+              (slothbar-render-create-argb-pixmap connection new-pixmap
+                                                  width height)
+            (slothbar-render-create-pixmap connection new-pixmap
+                                           width height))
           (setf (slothbar-backend-xcb--module-surface-pixmap surface)
                 new-pixmap
                 (slothbar-backend-xcb--module-surface-picture surface)
-                (slothbar-render-create-picture connection new-pixmap)
+                (if argb
+                    (slothbar-render-create-argb-picture connection new-pixmap)
+                  (slothbar-render-create-picture connection new-pixmap))
                 (slothbar-backend-xcb--module-surface-width surface)
                 width
                 (slothbar-backend-xcb--module-surface-height surface)
                 height))))
-    (xcb:+request-checked+request-check connection
-        (make-instance 'xcb:ChangeGC
-                       :gc gc
-                       :value-mask (logior xcb:GC:Background
-                                           xcb:GC:Foreground)
-                       :background background-pixel
-                       :foreground background-pixel))
-    (slothbar-render-fill-rectangle
-     connection gc
-     (slothbar-backend-xcb--module-surface-pixmap surface)
-     width height)
+    (if argb
+        (slothbar-backend-xcb--fill-argb-module-background
+         connection surface module bar width height)
+      (xcb:+request-checked+request-check connection
+          (make-instance 'xcb:ChangeGC
+                         :gc gc
+                         :value-mask (logior xcb:GC:Background
+                                             xcb:GC:Foreground)
+                         :background background-pixel
+                         :foreground background-pixel))
+      (slothbar-render-fill-rectangle
+       connection gc
+       (slothbar-backend-xcb--module-surface-pixmap surface)
+       width height))
     surface))
 
 (defun slothbar-backend-xcb--load-glyphs (backend module surface)

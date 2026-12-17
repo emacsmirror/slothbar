@@ -4410,7 +4410,12 @@
         (should (= 6 (slot-value request 'height)))
         (should (= 7 (slot-value request 'src-x)))
         (should (= 8 (slot-value request 'src-y)))
-        (should (= 0 (slot-value request 'mask)))))))
+        (should (= 0 (slot-value request 'mask))))
+      (setq composited nil)
+      (slothbar-render-composite-argb-picture
+       'conn 11 22 3 4 5 6 7 8 xcb:render:PictOp:Src)
+      (should (= xcb:render:PictOp:Src
+                 (slot-value (car composited) 'op))))))
 
 (provide 'slothbar-unit-test)
 ;;; slothbar-unit-test.el ends here
