@@ -113,6 +113,16 @@ Return VALUE."
                     (slothbar-xcb-connection)))
               (not (slothbar-backend-xcb-surface-argb
                     (slothbar-surface bar)))))
+        (let ((geometry
+               (xcb:+request-unchecked+reply
+                   (slothbar-xcb-connection)
+                 (make-instance 'xcb:GetGeometry
+                                :drawable (slothbar-xcb-window)))))
+          (slothbar-smoke--check
+           "Xvfb fallback bar window was created"
+           (and geometry
+                (= slothbar-width (slot-value geometry 'width))
+                (= slothbar-height (slot-value geometry 'height)))))
         (slothbar-smoke--check "X backend advertises popups"
                                (slothbar-backend-supports-p backend 'popup))
         (let ((popup (slothbar-popup-create bar 1200 20 120 80)))

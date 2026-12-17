@@ -633,7 +633,13 @@ WIDTH and HEIGHT describe the image."
                (and surface
                     (not (slothbar-backend-xcb-surface-argb surface))
                     (not (= 32 (slothbar-backend-xcb-surface-depth surface)))
-                    (slothbar-backend-xcb-surface-picture surface))))
+                    (slothbar-backend-xcb-surface-picture surface)))
+              (slothbar-smoke--check
+               "X fallback bar without ARGB visual creates its window"
+               (equal (ignore-errors
+                        (slothbar-smoke--window-geometry
+                         (slothbar-backend-xcb-surface-window surface)))
+                      (list 0 0 slothbar-width slothbar-height))))
             (slothbar--with-bar bar-fallback
               (slothbar-backend-show backend bar-fallback)
               (slothbar-backend-present backend bar-fallback nil nil)
@@ -653,7 +659,13 @@ WIDTH and HEIGHT describe the image."
                (and surface
                     (not (slothbar-backend-xcb-surface-argb surface))
                     (not (= 32 (slothbar-backend-xcb-surface-depth surface)))
-                    (slothbar-backend-xcb-surface-picture surface))))
+                    (slothbar-backend-xcb-surface-picture surface)))
+              (slothbar-smoke--check
+               "X fallback bar without a compositor creates its window"
+               (equal (ignore-errors
+                        (slothbar-smoke--window-geometry
+                         (slothbar-backend-xcb-surface-window surface)))
+                      (list 0 0 slothbar-width slothbar-height))))
             (slothbar--with-bar bar-fallback
               (slothbar-backend-destroy-bar backend bar-fallback))))
       (ignore-errors (slothbar-backend-destroy-bar backend bar))

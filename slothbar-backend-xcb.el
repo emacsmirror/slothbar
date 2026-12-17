@@ -1551,7 +1551,9 @@ DATA is the X Expose event."
                             connection)))
          (argb (and argb-visual compositing t))
          (depth (if argb 32 root-depth))
-         (visual (or argb-visual 0))
+         ;; Only select the ARGB visual when an ARGB surface is actually used.
+         ;; A 32-bit visual with a root-depth window is a BadMatch.
+         (visual (if argb argb-visual 0))
          (colormap (and argb (xcb:generate-id connection)))
          (id (xcb:generate-id connection))
          (gc (xcb:generate-id connection))
