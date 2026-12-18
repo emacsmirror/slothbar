@@ -3739,6 +3739,31 @@
         (should (equal (vconcat (substring frame 4 8))
                        [0 0 0 0]))))))
 
+(ert-deftest slothbar-unit-wayland-module-background-opacity ()
+  "Wayland module fills use resolved module background opacity and replace."
+  (skip-unless (require 'slothbar-backend-wayland nil t))
+  (let* ((bar (slothbar-create :config '(:background-opacity 0.5)))
+         (module (slothbar-module-create :name "wayland-bg" :width 2))
+         (module-color (slothbar-color-from-plist
+                        '(:red #xffff :green 0 :blue 0 :alpha #xffff)))
+         (surface (slothbar-backend-wayland-surface--make
+                   :bar bar
+                   :logical-height 1
+                   :frame-width 2 :frame-height 1 :frame-stride 8)))
+    (setf (slothbar-module-rgb-background-color
+           (slothbar-module-colors module))
+          module-color)
+    ;; Start with an already-translucent bar background pixel.
+    (let ((frame (unibyte-string 128 128 128 128 128 128 128 128)))
+      (aset surface
+            (cl-struct-slot-offset
+             'slothbar-backend-wayland-surface 'frame)
+            frame)
+      (slothbar-backend-wayland--draw-module surface module 0 0)
+      ;; Red at 50% replaces the bar background; alpha does not accumulate.
+      (should (equal (vconcat frame)
+                     [0 0 128 128 0 0 128 128])))))
+
 (ert-deftest slothbar-unit-wayland-popup-opacity ()
   "Wayland popup conversion applies opacity and premultiplies ARGB."
   (skip-unless (require 'slothbar-backend-wayland nil t))

@@ -691,13 +691,15 @@ placement."
 
 (defun slothbar-backend-wayland--draw-module
     (surface module placement-x placement-y)
-  "Draw MODULE into SURFACE at PLACEMENT-X, PLACEMENT-Y."
+  "Draw MODULE into SURFACE at PLACEMENT-X, PLACEMENT-Y.
+The module background replaces the bar background in the module
+rectangle, using MODULE's resolved background color and opacity."
   (let* ((scale (slothbar-backend-wayland-surface-scale surface))
          (width (* scale (slothbar-module-width module)))
          (height (* scale (slothbar-backend-wayland-surface-logical-height surface)))
-         (colors (slothbar-module-colors module))
-         (background (or (slothbar-module-rgb-background-color colors)
-                         (slothbar--background-color))))
+         (bar (slothbar-backend-wayland-surface-bar surface))
+         (background
+          (slothbar--module-background-color-for module bar)))
     (slothbar-backend-wayland--fill-rect
      (slothbar-backend-wayland-surface-frame surface)
      (slothbar-backend-wayland-surface-frame-stride surface)
