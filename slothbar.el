@@ -449,11 +449,14 @@ invalidation triggers an immediate refresh."
     (when slothbar--enabled
       (slothbar-refresh-modules))))
 
-(defun slothbar--watch-background-opacity (_symbol _newval operation where)
+(defun slothbar--watch-background-opacity (_symbol newval operation where)
   "Invalidate bar backgrounds when `slothbar-background-opacity' changes.
+NEWVAL is the new opacity.  Variable watchers run before the variable is
+updated, so bind `slothbar-background-opacity' to NEWVAL for the redraw.
 OPERATION and WHERE filter for direct sets."
   (when (and (eq operation 'set) (null where))
-    (slothbar--invalidate-backgrounds)))
+    (let ((slothbar-background-opacity newval))
+      (slothbar--invalidate-backgrounds))))
 
 (defun slothbar--foreground-color ()
   "Return the current foreground color as a `slothbar-color-rgb'."
