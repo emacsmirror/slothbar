@@ -590,11 +590,13 @@ COLOR a `slothbar-color-rgb'"
                                  row)))))))))
 
 (defun slothbar-backend-wayland--blend-glyph
-    (frame stride frame-width frame-height fg bg left top pixmap width height)
+    (frame stride frame-width frame-height fg left top pixmap width height)
   "Blend a WIDTH x HEIGHT A8 glyph PIXMAP into FRAME.
 FRAME-WIDTH and FRAME-HEIGHT are the bounds of FRAME.
 STRIDE is the Y factor for the PIXMAP index.
-FG and BG are 8-bit (B G R A) vectors.  LEFT and TOP are buffer pixels."
+FG is an 8-bit (B G R A) vector.  LEFT and TOP are buffer pixels.
+Glyphs are composited source-over using the premultiplied BGRA pixel
+already in FRAME, preserving its alpha."
   (dotimes (row height)
     (let ((y (+ top row)))
       (when (and (>= y 0) (< y frame-height))
@@ -607,17 +609,20 @@ FG and BG are 8-bit (B G R A) vectors.  LEFT and TOP are buffer pixels."
                      (inverse (- 255 source-alpha)))
                 (aset frame index
                       (/ (+ (* (aref fg 0) source-alpha)
-                            (* (aref bg 0) inverse))
+                            (* (aref frame index) inverse))
                          255))
                 (aset frame (1+ index)
                       (/ (+ (* (aref fg 1) source-alpha)
-                            (* (aref bg 1) inverse))
+                            (* (aref frame (1+ index)) inverse))
                          255))
                 (aset frame (+ index 2)
                       (/ (+ (* (aref fg 2) source-alpha)
-                            (* (aref bg 2) inverse))
+                            (* (aref frame (+ index 2)) inverse))
                          255))
-                (aset frame (+ index 3) 255)))))))))
+                (aset frame (+ index 3)
+                      (/ (+ (* 255 source-alpha)
+                            (* (aref frame (+ index 3)) inverse))
+                         255))))))))))
 
 ;;; Glyph rasterization
 
@@ -649,16 +654,13 @@ placement."
 (defun slothbar-backend-wayland--draw-ops
     (surface module ops module-x module-y)
   "Draw MODULE's OPS into SURFACE at MODULE-X, MODULE-Y."
+  (ignore module)
   (let* ((backend (slothbar-backend-wayland-surface-backend surface))
          (scale (slothbar-backend-wayland-surface-scale surface))
          (frame (slothbar-backend-wayland-surface-frame surface))
          (stride (slothbar-backend-wayland-surface-frame-stride surface))
          (frame-width (slothbar-backend-wayland-surface-frame-width surface))
-         (frame-height (slothbar-backend-wayland-surface-frame-height surface))
-         (colors (slothbar-module-colors module))
-         (bg (slothbar-backend-wayland--color-vector
-              (or (slothbar-module-rgb-background-color colors)
-                  (slothbar--background-color)))))
+         (frame-height (slothbar-backend-wayland-surface-frame-height surface)))
     (dolist (op ops)
       (let ((fg (slothbar-backend-wayland--color-vector
                  (slothbar-draw-op-color op))))
@@ -686,7 +688,7 @@ placement."
                              (top (slothbar-backend-wayland--glyph-top
                                    y height scale module-y)))
                   (slothbar-backend-wayland--blend-glyph
-                   frame stride frame-width frame-height fg bg
+                   frame stride frame-width frame-height fg
                    left top pixmap width height))))))))))
 
 (defun slothbar-backend-wayland--draw-module
@@ -717,7 +719,9 @@ rectangle, using MODULE's resolved background color and opacity."
   "Blend a WIDTH x HEIGHT RGBA image into FRAME.
 FRAME-WIDTH and FRAME-HEIGHT are the bounds of FRAME.
 STRIDE is the Y factor for the PIXMAP index.
-DATA contains straight-alpha RGBA bytes.  LEFT and TOP are buffer pixels."
+DATA contains straight-alpha RGBA bytes.  LEFT and TOP are buffer pixels.
+Images are composited source-over into the premultiplied BGRA frame,
+preserving the destination alpha where the image is translucent."
   (dotimes (row height)
     (let ((y (+ top row)))
       (when (and (>= y 0) (< y frame-height))
@@ -742,7 +746,10 @@ DATA contains straight-alpha RGBA bytes.  LEFT and TOP are buffer pixels."
                           (/ (+ (* (aref data src) alpha)
                                 (* (aref frame (+ index 2)) inverse))
                              255))
-                    (aset frame (+ index 3) 255)))))))))))
+                    (aset frame (+ index 3)
+                          (/ (+ (* 255 alpha)
+                                (* (aref frame (+ index 3)) inverse))
+                             255))))))))))))
 
 (defun slothbar-backend-wayland--scale-image
     (data width height new-width new-height)

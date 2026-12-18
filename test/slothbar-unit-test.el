@@ -3764,6 +3764,39 @@
       (should (equal (vconcat frame)
                      [0 0 128 128 0 0 128 128])))))
 
+(ert-deftest slothbar-unit-wayland-glyph-alpha-compositing ()
+  "Wayland glyph blending uses source-over and preserves destination alpha."
+  (skip-unless (require 'slothbar-backend-wayland nil t))
+  (let ((frame (unibyte-string 0 0 0 128 0 0 0 128))
+        (fg (vector 0 0 255 255)))
+    ;; Left glyph pixel is uncovered; right is fully covered.
+    (slothbar-backend-wayland--blend-glyph
+     frame 8 2 1 fg 0 0 (unibyte-string 0 255) 2 1)
+    (should (equal (vconcat (substring frame 0 4)) [0 0 0 128]))
+    (should (equal (vconcat (substring frame 4 8)) [0 0 255 255])))
+  ;; Partial coverage over a translucent destination raises alpha correctly.
+  (let ((frame (unibyte-string 0 0 0 128))
+        (fg (vector 255 255 255 255)))
+    (slothbar-backend-wayland--blend-glyph
+     frame 4 1 1 fg 0 0 (unibyte-string 128) 1 1)
+    (should (equal (vconcat frame) [128 128 128 191]))))
+
+(ert-deftest slothbar-unit-wayland-image-alpha-compositing ()
+  "Wayland image blending uses source-over and preserves destination alpha."
+  (skip-unless (require 'slothbar-backend-wayland nil t))
+  ;; Straight RGBA red at 50% alpha over translucent black.
+  (let ((frame (unibyte-string 0 0 0 128))
+        (data (unibyte-string 255 0 0 128)))
+    (slothbar-backend-wayland--blend-image
+     frame 4 1 1 0 0 1 1 data)
+    (should (equal (vconcat frame) [0 0 128 191])))
+  ;; Opaque image pixels over a translucent background become opaque.
+  (let ((frame (unibyte-string 10 20 30 128))
+        (data (unibyte-string 255 0 0 255)))
+    (slothbar-backend-wayland--blend-image
+     frame 4 1 1 0 0 1 1 data)
+    (should (equal (vconcat frame) [0 0 255 255]))))
+
 (ert-deftest slothbar-unit-wayland-popup-opacity ()
   "Wayland popup conversion applies opacity and premultiplies ARGB."
   (skip-unless (require 'slothbar-backend-wayland nil t))
