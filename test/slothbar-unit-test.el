@@ -3672,6 +3672,34 @@
        'slothbar-popup-opacity 0.25 'let nil)
       (should-not calls))))
 
+(ert-deftest slothbar-unit-wayland-premultiplied-bgra ()
+  "Wayland premultiplied BGRA helpers preserve alpha and scale opacity."
+  (skip-unless (require 'slothbar-backend-wayland nil t))
+  (let ((color (slothbar-color-from-plist
+                '(:red #xffff :green #x8000 :blue 0 :alpha #x8000))))
+    (should (equal (vconcat
+                    (slothbar-backend-wayland--premultiplied-color-vector
+                     color))
+                   [0 64 128 128]))
+    (should (equal (vconcat
+                    (slothbar-backend-wayland--premultiplied-color-vector
+                     color 0.5))
+                   [0 32 64 64]))
+    (should (equal (vconcat
+                    (slothbar-backend-wayland--premultiplied-color-vector
+                     color 0.0))
+                   [0 0 0 0]))
+    (should (equal (vconcat
+                    (slothbar-backend-wayland--premultiplied-pixel color))
+                   [0 64 128 128]))
+    (should (equal (vconcat
+                    (slothbar-backend-wayland--premultiplied-row 2 color))
+                   [0 64 128 128 0 64 128 128]))
+    ;; Nil keeps the existing color-helper fallback of opaque black.
+    (should (equal (vconcat
+                    (slothbar-backend-wayland--premultiplied-color-vector nil))
+                   [0 0 0 255]))))
+
 (ert-deftest slothbar-unit-wayland-popup-opacity ()
   "Wayland popup conversion applies opacity and premultiplies ARGB."
   (skip-unless (require 'slothbar-backend-wayland nil t))

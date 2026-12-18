@@ -487,6 +487,41 @@ its configuration; resolve names against the backend's output list."
     (aset vector 3 (logand #xff (ash (slothbar-color-rgb-alpha color) -8)))
     vector))
 
+(defun slothbar-backend-wayland--premultiplied-color-vector
+    (color &optional opacity)
+  "Return an 8-bit premultiplied (B G R A) vector for COLOR.
+OPACITY scales COLOR's alpha and defaults to 1.0.  Like
+`slothbar-backend-wayland--color-vector', a nil COLOR falls back to
+opaque black."
+  (let* ((v (slothbar-backend-wayland--color-vector color))
+         (opacity (max 0.0 (min 1.0 (float (or opacity 1.0)))))
+         (alpha (max 0 (min 255 (round (* (aref v 3) opacity)))))
+         (blue (aref v 0))
+         (green (aref v 1))
+         (red (aref v 2)))
+    (vector (/ (* blue alpha) 255)
+            (/ (* green alpha) 255)
+            (/ (* red alpha) 255)
+            alpha)))
+
+(defun slothbar-backend-wayland--premultiplied-pixel (color &optional opacity)
+  "Return one premultiplied little-endian BGRA pixel for COLOR.
+OPACITY scales COLOR's alpha and defaults to 1.0."
+  (let ((v (slothbar-backend-wayland--premultiplied-color-vector
+            color opacity)))
+    (unibyte-string (aref v 0) (aref v 1) (aref v 2) (aref v 3))))
+
+(defun slothbar-backend-wayland--premultiplied-row
+    (width color &optional opacity)
+  "Return WIDTH premultiplied BGRA pixels of COLOR as a unibyte string.
+OPACITY scales COLOR's alpha and defaults to 1.0."
+  (let ((pixel (slothbar-backend-wayland--premultiplied-pixel
+                color opacity)))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (dotimes (_ width) (insert pixel))
+      (buffer-string))))
+
 (defun slothbar-backend-wayland--pixel (color)
   "Return one opaque little-endian BGRA pixel for COLOR."
   (let ((v (slothbar-backend-wayland--color-vector color)))
