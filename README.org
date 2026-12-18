@@ -84,8 +84,8 @@ Changing the opacity redraws active bars immediately.
 On X11, =slothbar-xcb-bar-argb= (default t) creates a 32-bit ARGB bar surface
 when a compositing manager is running and the server exposes a suitable
 visual.  When no compositor or suitable visual is available, the bar falls
-back to an opaque background.  Wayland bar background opacity is not yet
-implemented.
+back to an opaque background.  On Wayland, bars use premultiplied ARGB shm
+buffers and the compositor handles the alpha.  Text and icons remain opaque.
 
 ** Popup appearance
 

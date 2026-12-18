@@ -4,9 +4,9 @@
 All notable changes to slothbar are recorded here. Slothbar is pre-1.0, so
 internal and configuration APIs may still change between releases.
 
-* 0.34.2 - 2026-12-17
+* 0.34.2 - 2026-12-18
 
-** Translucent XCB bar backgrounds
+** Translucent bar backgrounds
 
 *** Added
 
@@ -15,6 +15,9 @@ internal and configuration APIs may still change between releases.
 - Render XCB bar and module surfaces as 32-bit ARGB when a compositing manager
   and a suitable visual are available, using XRender for fills, glyph
   compositing, and source replacement of module backgrounds.
+- Render Wayland frames and module backgrounds with resolved background
+  opacity using premultiplied ARGB8888 shm buffers.  Glyphs and images
+  composite source-over while text and icons remain opaque.
 - Redraw live bars immediately when the background opacity changes, including
   through the global watcher, per-bar reconfiguration, and theme changes.
 - Resize the ARGB bar pixmap and picture when bar geometry changes.
@@ -26,9 +29,14 @@ internal and configuration APIs may still change between releases.
 - Add unit coverage for opacity resolution, ARGB pixel and premultiplied
   conversion, ARGB bar and module surface resource lifecycle, compositing
   requests, background invalidation, and compositor detection.
+- Add Wayland unit coverage for premultiplied BGRA conversion, frame and module
+  background opacity, glyph and image source-over alpha compositing, and
+  replacement semantics for module backgrounds.
 - Extend XCB smoke coverage for ARGB bar and module surfaces, opaque and
   translucent background alpha, opaque text over translucent backgrounds, and
   the opaque fallback without a compositor or ARGB visual.
+- Extend Wayland smoke coverage for live global and per-bar background opacity
+  redraws with correct frame alpha.
 
 * 0.34.1 - 2026-12-13
 
