@@ -535,12 +535,18 @@ OPACITY scales COLOR's alpha and defaults to 1.0."
       (dotimes (_ width) (insert pixel))
       (buffer-string))))
 
+(defun slothbar-backend-wayland--surface-background-color (surface)
+  "Return SURFACE's resolved bar background color."
+  (slothbar--background-color-for
+   (slothbar-backend-wayland-surface-bar surface)))
+
 (defun slothbar-backend-wayland--blank-frame (surface)
   "Return a background-filled frame for SURFACE."
   (let* ((width (slothbar-backend-wayland-surface-frame-width surface))
          (height (slothbar-backend-wayland-surface-frame-height surface))
-         (row (slothbar-backend-wayland--row
-               width (slothbar--background-color))))
+         (row (slothbar-backend-wayland--premultiplied-row
+               width (slothbar-backend-wayland--surface-background-color
+                      surface))))
     (with-temp-buffer
       (set-buffer-multibyte nil)
       (dotimes (_ height) (insert row))
@@ -551,8 +557,9 @@ OPACITY scales COLOR's alpha and defaults to 1.0."
   (let* ((width (slothbar-backend-wayland-surface-frame-width surface))
          (height (slothbar-backend-wayland-surface-frame-height surface))
          (stride (slothbar-backend-wayland-surface-frame-stride surface))
-         (row (slothbar-backend-wayland--row
-               width (slothbar--background-color))))
+         (row (slothbar-backend-wayland--premultiplied-row
+               width (slothbar-backend-wayland--surface-background-color
+                      surface))))
     (dotimes (y height)
       (store-substring frame (* y stride) row))
     frame))
@@ -571,7 +578,8 @@ COLOR a `slothbar-color-rgb'"
            (right (min frame-width (+ x width)))
            (visible-width (- right left)))
       (when (> visible-width 0)
-        (let* ((row (slothbar-backend-wayland--row width color))
+        (let* ((row (slothbar-backend-wayland--premultiplied-row
+                     width color))
                (start (* 4 (- left x)))
                (row (substring row start (+ start (* 4 visible-width)))))
           (dotimes (row-index height)
@@ -800,7 +808,7 @@ When DAMAGE is nil, clear and redraw the whole frame."
          frame stride
          (truncate (* scale (car span))) 0
          (truncate (* scale (- (cadr span) (car span)))) height
-         (slothbar--background-color))))
+         (slothbar-backend-wayland--surface-background-color surface))))
     (dolist (placement layout)
       (pcase-let ((`((,x ,y) ,module) placement))
         (when (and (slothbar-module-p module)

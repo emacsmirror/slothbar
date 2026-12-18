@@ -3700,6 +3700,45 @@
                     (slothbar-backend-wayland--premultiplied-color-vector nil))
                    [0 0 0 255]))))
 
+(ert-deftest slothbar-unit-wayland-frame-background-opacity ()
+  "Wayland blank, clear, and damage fills honor resolved bar opacity."
+  (skip-unless (require 'slothbar-backend-wayland nil t))
+  (let* ((color (slothbar-color-from-plist
+                 '(:red #xffff :green #x8000 :blue 0 :alpha #xffff)))
+         (bar (slothbar-create :config '(:background-opacity 0.5)))
+         (surface (slothbar-backend-wayland-surface--make
+                   :bar bar
+                   :frame-width 2 :frame-height 1 :frame-stride 8)))
+    (cl-letf (((symbol-function 'slothbar--background-color)
+               (lambda () color)))
+      (should (equal (vconcat
+                      (slothbar-backend-wayland--blank-frame surface))
+                     [0 64 128 128 0 64 128 128]))
+      (let ((frame (make-string 8 0)))
+        (slothbar-backend-wayland--clear-frame surface frame)
+        (should (equal (vconcat frame)
+                       [0 64 128 128 0 64 128 128])))
+      (let ((frame (make-string 8 0)))
+        (slothbar-backend-wayland--fill-rect
+         frame 8 0 0 2 1 (slothbar--background-color-for bar))
+        (should (equal (vconcat frame)
+                       [0 64 128 128 0 64 128 128])))
+      ;; The partial-damage path uses the same resolved bar background.
+      (let ((frame (make-string 8 0)))
+        (aset surface
+              (cl-struct-slot-offset
+               'slothbar-backend-wayland-surface 'frame)
+              frame)
+        (aset surface
+              (cl-struct-slot-offset
+               'slothbar-backend-wayland-surface 'rendered)
+              t)
+        (slothbar-backend-wayland--compose-frame surface nil '((0 1)))
+        (should (equal (vconcat (substring frame 0 4))
+                       [0 64 128 128]))
+        (should (equal (vconcat (substring frame 4 8))
+                       [0 0 0 0]))))))
+
 (ert-deftest slothbar-unit-wayland-popup-opacity ()
   "Wayland popup conversion applies opacity and premultiplies ARGB."
   (skip-unless (require 'slothbar-backend-wayland nil t))
