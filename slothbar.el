@@ -361,9 +361,12 @@ enabled or disabled."
   "Return t if slothbar is enabled."
   slothbar--enabled)
 
-(defun slothbar--background-color ()
-  "Return the current background color as a `slothbar-color-rgb'."
-  (slothbar-color-from-name (slothbar-util--find-background-color)))
+(defun slothbar--background-color (&optional frame)
+  "Return the current background color as a `slothbar-color-rgb'.
+Resolve the `slothbar-bar' face background on FRAME first, falling back
+to the frame background color parameter."
+  (or (slothbar-color-face-attribute 'slothbar-bar :background frame)
+      (slothbar-color-from-name (slothbar-util--find-background-color))))
 
 (defun slothbar--clamp-opacity (value)
   "Return VALUE clamped to the numeric range 0.0 to 1.0 as a float."
@@ -460,9 +463,12 @@ OPERATION and WHERE filter for direct sets."
     (let ((slothbar-background-opacity newval))
       (slothbar--invalidate-backgrounds))))
 
-(defun slothbar--foreground-color ()
-  "Return the current foreground color as a `slothbar-color-rgb'."
-  (slothbar-color-from-name (slothbar-util--find-foreground-color)))
+(defun slothbar--foreground-color (&optional frame)
+  "Return the current foreground color as a `slothbar-color-rgb'.
+Resolve the `slothbar-bar' face foreground on FRAME first, falling back
+to the frame foreground color parameter."
+  (or (slothbar-color-face-attribute 'slothbar-bar :foreground frame)
+      (slothbar-color-from-name (slothbar-util--find-foreground-color))))
 
 (defun slothbar--find-display-geometry (&optional display)
   "Find DISPLAY geometry as an alist of x-offset, y-offset, width, and height.

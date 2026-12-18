@@ -49,6 +49,77 @@
 (require 'slothbar-util)
 (require 'slothbar-log)
 
+;;; faces
+
+(defface slothbar-default
+  '((t :inherit default))
+  "Base face for slothbar text and surfaces."
+  :group 'slothbar)
+
+(defface slothbar-bar
+  '((t :inherit slothbar-default))
+  "Face for the slothbar bar background and base foreground."
+  :group 'slothbar)
+
+(defface slothbar-module
+  '((t :inherit slothbar-default))
+  "Default face for slothbar module text and backgrounds."
+  :group 'slothbar)
+
+(defface slothbar-fg
+  '((t :inherit slothbar-default))
+  "Default foreground face for the slothbar palette."
+  :group 'slothbar)
+
+(defface slothbar-notice
+  '((t :inherit (font-lock-doc-face default)))
+  "Face for notice text in the slothbar palette."
+  :group 'slothbar)
+
+(defface slothbar-diminish
+  '((t :inherit (shadow default)))
+  "Face for diminished text in the slothbar palette."
+  :group 'slothbar)
+
+(defface slothbar-warning
+  '((t :inherit (warning font-lock-warning-face default)))
+  "Face for warning text in the slothbar palette."
+  :group 'slothbar)
+
+(defface slothbar-critical
+  '((t :inherit (error default)))
+  "Face for critical text in the slothbar palette."
+  :group 'slothbar)
+
+(defface slothbar-blueish
+  '((((background light)) :foreground "#265fbf")
+    (((background dark)) :foreground "#82aaff"))
+  "Face for the blueish slothbar palette color."
+  :group 'slothbar)
+
+(defface slothbar-amaranthish
+  '((((background light)) :foreground "#e52b50")
+    (((background dark)) :foreground "#c792ea"))
+  "Face for the amaranthish slothbar palette color."
+  :group 'slothbar)
+
+(defface slothbar-pinkish
+  '((((background light)) :foreground "#ff6eb4")
+    (((background dark)) :foreground "#ff6eb4"))
+  "Face for the pinkish slothbar palette color."
+  :group 'slothbar)
+
+(defface slothbar-orangeish
+  '((((background light)) :foreground "#b21f00")
+    (((background dark)) :foreground "#f78c6c"))
+  "Face for the orangeish slothbar palette color."
+  :group 'slothbar)
+
+(defface slothbar-link
+  '((t :inherit (link default)))
+  "Face for link text in the slothbar palette."
+  :group 'slothbar)
+
 ;;; colors
 
 (cl-defstruct
@@ -109,6 +180,77 @@ opaque."
          :red (nth 0 values)
          :green (nth 1 values)
          :blue (nth 2 values))))))
+
+(defun slothbar-color--face-attribute-specified-p (value)
+  "Return non-nil when face attribute VALUE is absolute and specified."
+  (and value
+       (not (eq value 'unspecified))
+       (not (and (symbolp value)
+                 (string-prefix-p "unspecified" (symbol-name value))))
+       (not (and (stringp value)
+                 (string-prefix-p "unspecified" value)))))
+
+(defun slothbar-color--face-attribute-inherited
+    (face attribute &optional frame seen)
+  "Resolve FACE's color ATTRIBUTE on FRAME following `:inherit' and `default'.
+SEEN is the list of faces already visited, to avoid inheritance cycles."
+  (when (and face (symbolp face) (facep face) (not (memq face seen)))
+    (let* ((seen (cons face seen))
+           (value (ignore-errors
+                    (if frame
+                        (face-attribute face attribute frame)
+                      (face-attribute face attribute)))))
+      (or (and (slothbar-color--face-attribute-specified-p value)
+               value)
+          (let ((inherit (ignore-errors
+                           (if frame
+                               (face-attribute face :inherit frame)
+                             (face-attribute face :inherit)))))
+            (cond
+             ((and (symbolp inherit) (facep inherit))
+              (slothbar-color--face-attribute-inherited
+               inherit attribute frame seen))
+             ((listp inherit)
+              (cl-loop for parent in inherit
+                       when (and (symbolp parent)
+                                 (facep parent))
+                       for resolved =
+                       (slothbar-color--face-attribute-inherited
+                        parent attribute frame seen)
+                       when resolved return resolved))))
+          (unless (eq face 'default)
+            (slothbar-color--face-attribute-inherited
+             'default attribute frame seen))))))
+
+(defun slothbar-color-face-attribute (face attribute &optional frame)
+  "Return FACE's color ATTRIBUTE on FRAME as a `slothbar-color-rgb'.
+ATTRIBUTE is usually `:foreground' or `:background'.  Return nil when
+the attribute is unspecified or cannot be resolved to a color."
+  (let ((value (slothbar-color--face-attribute-inherited
+                face attribute frame)))
+    (when (stringp value)
+      (slothbar-color-from-name value))))
+
+(defun slothbar-color-resolve (spec &optional attribute frame)
+  "Resolve SPEC to a `slothbar-color-rgb', or nil.
+SPEC may be a `slothbar-color-rgb', a color string, a color plist, a face
+symbol, or a `(:face FACE :attribute ATTRIBUTE :fallback SPEC)' plist.
+ATTRIBUTE defaults to `:foreground'; FRAME selects the face context."
+  (cond
+   ((slothbar-color-rgb-p spec) spec)
+   ((and (consp spec) (eq (car spec) :face))
+    (let* ((face (plist-get spec :face))
+           (attribute (or (plist-get spec :attribute) attribute :foreground))
+           (fallback (plist-get spec :fallback)))
+      (or (slothbar-color-face-attribute face attribute frame)
+          (and fallback (slothbar-color-resolve fallback attribute frame)))))
+   ((and spec (symbolp spec) (facep spec))
+    (slothbar-color-face-attribute spec (or attribute :foreground) frame))
+   ((stringp spec)
+    (slothbar-color-from-name spec))
+   ((listp spec)
+    (slothbar-color-from-plist spec))
+   (t nil)))
 
 ;;; foreground colors
 
@@ -202,6 +344,16 @@ opaque."
                 (list symbol natnum symbol natnum symbol natnum symbol natnum))
   :group 'slothbar)
 
+(defcustom slothbar-color-link
+  '(dark
+    (:red #xeeee :green #x8282 :blue #xeeee :alpha #xeeee)
+    light
+    (:red #x8a8a :green #x2b2b :blue #xe2e2 :alpha #xeeee))
+  "The default link color."
+  :type '(plist :value-type
+                (list symbol natnum symbol natnum symbol natnum symbol natnum))
+  :group 'slothbar)
+
 ;;; background colors
 
 ;; TODO: use this
@@ -215,8 +367,8 @@ opaque."
 
 ;;; color maps
 
-(defun slothbar-color--gen-color-map ()
-  "Generate the ^0-^9 color map."
+(defun slothbar-color--legacy-color-map ()
+  "Return the legacy ^0-^9 color map from `slothbar-color-*' variables."
   (let ((color-key (or (frame-parameter nil 'background-mode) 'dark)))
     (cl-loop with colors = (list slothbar-color-fg
                                  slothbar-color-notice
@@ -227,7 +379,7 @@ opaque."
                                  slothbar-color-amaranthish
                                  slothbar-color-pinkish
                                  slothbar-color-orangeish
-                                 slothbar-color-fg)
+                                 slothbar-color-link)
              with vec = (make-vector (length colors) nil)
              for i from 0
              for color-map in colors
@@ -236,9 +388,32 @@ opaque."
                        (plist-get color-map color-key)))
              finally return vec)))
 
+(defcustom slothbar-color-map-faces
+  (vector 'slothbar-fg 'slothbar-notice 'slothbar-diminish
+          'slothbar-warning 'slothbar-critical 'slothbar-blueish
+          'slothbar-amaranthish 'slothbar-pinkish 'slothbar-orangeish
+          'slothbar-link)
+  "Faces or color specs corresponding to color codes ^0-^9.
+Each element is resolved with `slothbar-color-resolve'.  A nil element
+falls back to the corresponding legacy `slothbar-color-*' value."
+  :type '(vector sexp sexp sexp sexp sexp sexp sexp sexp sexp sexp)
+  :group 'slothbar)
+
+(defun slothbar-color--gen-color-map ()
+  "Generate the ^0-^9 foreground color map from `slothbar-color-map-faces'."
+  (let ((fallback (slothbar-color--legacy-color-map))
+        (faces slothbar-color-map-faces)
+        (vec (make-vector 10 nil)))
+    (dotimes (i (length vec))
+      (let* ((face (and (< i (length faces)) (aref faces i)))
+             (color (and face (slothbar-color-resolve face :foreground))))
+        (aset vec i (or color (aref fallback i)))))
+    vec))
+
 (defcustom slothbar-color-map-fg (slothbar-color--gen-color-map)
-  "The color map corresponding to color codes ^0-^9.
-Each element is a `slothbar-color-rgb'."
+  "The resolved foreground color map corresponding to color codes ^0-^9.
+Generated from `slothbar-color-map-faces', falling back to legacy
+`slothbar-color-*' values when a face color is unavailable."
   :type '(vector sexp sexp sexp sexp sexp sexp sexp sexp sexp sexp)
   :group 'slothbar)
 
@@ -260,13 +435,16 @@ See `slothbar-color-zone'"
   :type 'string
   :group 'slothbar)
 
-(defsubst slothbar-color-find (color-index fg)
+(defsubst slothbar-color-find (color-index fg &optional frame)
   "Find a color given COLOR-INDEX.
 Return a `slothbar-color-rgb'.
-FG t if a foreground color, nil if a background color"
-  (if fg (aref slothbar-color-map-fg color-index)
-    (slothbar-color-from-name
-     (slothbar-util--find-background-color))))
+FG t if a foreground color, nil if a background color.
+FRAME optionally selects the face context for background colors."
+  (if fg
+      (aref slothbar-color-map-fg color-index)
+    (or (slothbar-color-face-attribute 'slothbar-bar :background frame)
+        (slothbar-color-from-name
+         (slothbar-util--find-background-color)))))
 
 ;; TODO change these to keyword params
 (cl-defun slothbar-color-zone

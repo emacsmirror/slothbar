@@ -99,7 +99,7 @@ See `slothbar-color-zone'"
   "Color for fall dates."
   :type 'string
   :group 'slothbar-date)
-(defcustom slothbar-date-color-winter "^9"
+(defcustom slothbar-date-color-winter "^0"
   "Color for winter dates."
   :type 'string
   :group 'slothbar-date)

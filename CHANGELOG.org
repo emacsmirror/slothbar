@@ -4,6 +4,28 @@
 All notable changes to slothbar are recorded here. Slothbar is pre-1.0, so
 internal and configuration APIs may still change between releases.
 
+* 0.34.3 - 2026-12-18
+
+** Faces as the canonical color palette
+
+*** Added
+
+- Define `slothbar-default`, `slothbar-bar`, `slothbar-module`, `slothbar-fg`,
+  and the palette faces `slothbar-notice`, `slothbar-diminish`,
+  `slothbar-warning`, `slothbar-critical`, `slothbar-blueish`,
+  `slothbar-amaranthish`, `slothbar-pinkish`, and `slothbar-orangeish`.
+- Inherit palette faces from standard Emacs faces so themes style the bar
+  automatically, with legacy `slothbar-color-*` values as fallbacks.
+- Add `slothbar-color-map-faces` and `slothbar-color-resolve` for resolving
+  face, color-string, color-plist, and fallback specs.
+- Resolve bar and module background/foreground defaults through
+  `slothbar-bar` and `slothbar-module` faces.
+
+*** Tests
+
+- Add unit coverage for face inheritance resolution, palette fallback,
+  bar/module face lookup, and module color defaults.
+
 * 0.34.2 - 2026-12-18
 
 ** Translucent bar backgrounds

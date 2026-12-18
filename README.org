@@ -552,12 +552,18 @@ Slothbar consists of the following primary components:
   Currently the following color code commands are supported:
   - :font, shorthand ^f[0-9]
     ~slothbar-font-candidates~ is customizable and maps 0-9 to font paths
-  - :fg, shorthand ^[0-9]~?  ~slothbar-color-map-fg~ is customizable and maps
-    0-9 to colors stored as ~slothbar-color-rgb~ values. The optional ~ suffix
-    (not in stumpwm) indicates to apply
-    the color locally, meaning only to non color commands preceding the next
-    color command if any. This is implemented as an implicit :push :pop around
-    applicable segments.
+  - :fg, shorthand ^[0-9]~?  ~slothbar-color-map-fg~ maps 0-9 to foreground
+    colors. The palette is generated from ~slothbar-color-map-faces~, which
+    defaults to ~slothbar-fg~, ~slothbar-notice~, ~slothbar-diminish~,
+    ~slothbar-warning~, ~slothbar-critical~, and the decorative palette faces
+    ~slothbar-blueish~, ~slothbar-amaranthish~, ~slothbar-pinkish~, and
+    ~slothbar-orangeish~. These faces inherit standard Emacs faces such as
+    ~default~, ~shadow~, ~warning~, ~error~, and ~font-lock-*~ so themes style
+    the bar automatically. Legacy ~slothbar-color-*~ values remain fallbacks
+    when face attributes are unspecified. The optional ~ suffix (not in
+    stumpwm) indicates to apply the color locally, meaning only to non color
+    commands preceding the next color command if any. This is implemented as
+    an implicit :push :pop around applicable segments.
   - :push, shorthand ^[
     push the current fg and font onto the stack
   - :pop, shorthand ^]

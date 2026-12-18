@@ -58,12 +58,16 @@
      (:constructor slothbar-module-rgb-create)
      (:copier nil))
   "Container for a background and a foreground color."
-  (background-color (slothbar-color-from-name
-                     (slothbar-util--find-background-color))
-                    :type 'slothbar-color-rgb)
-  (foreground-color (slothbar-color-from-name
-                     (slothbar-util--find-foreground-color))
-                    :type 'slothbar-color-rgb))
+  (background-color
+   (or (slothbar-color-face-attribute 'slothbar-module :background)
+       (slothbar-color-from-name
+        (slothbar-util--find-background-color)))
+   :type 'slothbar-color-rgb)
+  (foreground-color
+   (or (slothbar-color-face-attribute 'slothbar-module :foreground)
+       (slothbar-color-from-name
+        (slothbar-util--find-foreground-color)))
+   :type 'slothbar-color-rgb))
 
 (cl-defstruct
     (slothbar-module
