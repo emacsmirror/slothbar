@@ -92,6 +92,16 @@
           (sit-for 0.1))
         (funcall predicate)))))
 
+(defun slothbar-wayland--frame-corner-alpha (state)
+  "Return the alpha byte at the bottom-right pixel of STATE's frame."
+  (let ((frame (slothbar-backend-wayland-surface-frame state))
+        (stride (slothbar-backend-wayland-surface-frame-stride state))
+        (width (slothbar-backend-wayland-surface-frame-width state))
+        (height (slothbar-backend-wayland-surface-frame-height state)))
+    (aref frame (+ (* (1- height) stride)
+                   (* 4 (1- width))
+                   3))))
+
 (defun slothbar-wayland--run ()
   "Exercise the Wayland backend and the core lifecycle against sway."
   (require 'slothbar)
@@ -976,6 +986,55 @@
       (slothbar-exit)
       (setq slothbar-bars nil)
       (setq slothbar-font-px-scale old-scale)
+      (sit-for 0.1)))
+
+  ;; Background opacity changes must invalidate and redraw Wayland frames.
+  (let* ((constructor
+          (lambda ()
+            (slothbar-module-create
+             :name "opacity" :format "opacity"
+             :lpad 2 :rpad 2)))
+         (config (list :id "opacity"
+                       :output "HEADLESS-1"
+                       :width 300
+                       :height 20
+                       :offset-x 0
+                       :offset-y 0
+                       :modules (list constructor)))
+         (bg (slothbar-color-from-plist
+              '(:red #xffff :green #xffff :blue #xffff :alpha #xffff)))
+         (old-opacity slothbar-background-opacity))
+    (unwind-protect
+        (cl-letf (((symbol-function 'slothbar--background-color)
+                   (lambda () bg)))
+          (setq slothbar-background-opacity 1.0
+                slothbar-bars (list config))
+          (slothbar--start)
+          (let ((state (slothbar-surface (car slothbar--bars))))
+            (slothbar-wayland-check
+             "opaque bar frame background alpha is 255"
+             (= 255 (slothbar-wayland--frame-corner-alpha state)))
+            ;; Global watcher invalidates and redraws immediately.
+            (setq slothbar-background-opacity 0.5)
+            (slothbar-wayland-check
+             "changing slothbar-background-opacity redraws frame alpha"
+             (slothbar-wayland--wait-for
+              (lambda ()
+                (= 128 (slothbar-wayland--frame-corner-alpha state)))
+              3))
+            ;; A per-bar config change during reconciliation also redraws.
+            (setq slothbar-bars
+                  (list (plist-put (copy-sequence config)
+                                   :background-opacity 0.25)))
+            (slothbar-wayland-check
+             "per-bar background opacity change redraws frame alpha"
+             (slothbar-wayland--wait-for
+              (lambda ()
+                (= 64 (slothbar-wayland--frame-corner-alpha state)))
+              3))))
+      (slothbar-exit)
+      (setq slothbar-bars nil
+            slothbar-background-opacity old-opacity)
       (sit-for 0.1)))
 
   ;; Full core lifecycle through slothbar--start and slothbar-exit.
