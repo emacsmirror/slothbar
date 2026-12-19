@@ -181,46 +181,74 @@ opaque."
          :green (nth 1 values)
          :blue (nth 2 values))))))
 
-(defun slothbar-color--face-attribute-specified-p (value)
-  "Return non-nil when face attribute VALUE is absolute and specified."
-  (and value
+(defconst slothbar-color--attribute-unspecified
+  'slothbar-color--attribute-unspecified
+  "Sentinel returned when a face attribute is unspecified.")
+
+(defconst slothbar-color--nil-specified-attributes
+  '(:underline :overline :strike-through :box :inverse-video)
+  "Face attributes for which an explicit nil overrides inherited values.")
+
+(defun slothbar-color--face-attribute-specified-p (value &optional allow-nil)
+  "Return non-nil when face attribute VALUE is absolute and specified.
+When ALLOW-NIL is non-nil, nil counts as a specified value, as it does for
+boolean face attributes such as `:inverse-video' and `:underline'."
+  (and (not (eq value slothbar-color--attribute-unspecified))
        (not (eq value 'unspecified))
        (not (and (symbolp value)
                  (string-prefix-p "unspecified" (symbol-name value))))
        (not (and (stringp value)
-                 (string-prefix-p "unspecified" value)))))
+                 (string-prefix-p "unspecified" value)))
+       (or allow-nil value)))
+
+(defun slothbar-color--attribute-inherited
+    (face attribute frame remapping allow-nil seen)
+  "Return FACE's ATTRIBUTE, following `:inherit' and `default'.
+FRAME selects the face context.  REMAPPING is an optional face-remapping
+alist applied to faces in the inheritance chain.  ALLOW-NIL non-nil treats
+nil as specified.  SEEN avoids inheritance cycles.  Return
+`slothbar-color--attribute-unspecified' when the attribute is not set."
+  (let ((face (if remapping
+                  (slothbar-color--remap-spec face remapping)
+                face)))
+    (if (and face (symbolp face) (facep face) (not (memq face seen)))
+        (let* ((seen (cons face seen))
+               (value (ignore-errors
+                        (if frame
+                            (face-attribute face attribute frame)
+                          (face-attribute face attribute)))))
+          (if (slothbar-color--face-attribute-specified-p value allow-nil)
+              value
+            (let ((inherit (ignore-errors
+                             (if frame
+                                 (face-attribute face :inherit frame)
+                               (face-attribute face :inherit))))
+                  (resolved slothbar-color--attribute-unspecified))
+              (dolist (parent (cond ((null inherit) nil)
+                                    ((symbolp inherit) (list inherit))
+                                    ((listp inherit) inherit)))
+                (when (and (eq resolved slothbar-color--attribute-unspecified)
+                           (symbolp parent)
+                           (facep parent))
+                  (setq resolved
+                        (slothbar-color--attribute-inherited
+                         parent attribute frame remapping allow-nil seen))))
+              (when (and (eq resolved slothbar-color--attribute-unspecified)
+                         (not (eq face 'default)))
+                (setq resolved
+                      (slothbar-color--attribute-inherited
+                       'default attribute frame remapping allow-nil seen)))
+              resolved)))
+      slothbar-color--attribute-unspecified)))
 
 (defun slothbar-color--face-attribute-inherited
     (face attribute &optional frame seen)
   "Resolve FACE's color ATTRIBUTE on FRAME following `:inherit' and `default'.
 SEEN is the list of faces already visited, to avoid inheritance cycles."
-  (when (and face (symbolp face) (facep face) (not (memq face seen)))
-    (let* ((seen (cons face seen))
-           (value (ignore-errors
-                    (if frame
-                        (face-attribute face attribute frame)
-                      (face-attribute face attribute)))))
-      (or (and (slothbar-color--face-attribute-specified-p value)
-               value)
-          (let ((inherit (ignore-errors
-                           (if frame
-                               (face-attribute face :inherit frame)
-                             (face-attribute face :inherit)))))
-            (cond
-             ((and (symbolp inherit) (facep inherit))
-              (slothbar-color--face-attribute-inherited
-               inherit attribute frame seen))
-             ((listp inherit)
-              (cl-loop for parent in inherit
-                       when (and (symbolp parent)
-                                 (facep parent))
-                       for resolved =
-                       (slothbar-color--face-attribute-inherited
-                        parent attribute frame seen)
-                       when resolved return resolved))))
-          (unless (eq face 'default)
-            (slothbar-color--face-attribute-inherited
-             'default attribute frame seen))))))
+  (let ((value (slothbar-color--attribute-inherited
+                face attribute frame nil nil seen)))
+    (unless (eq value slothbar-color--attribute-unspecified)
+      value)))
 
 (defun slothbar-color--remap-spec (spec remapping &optional seen)
   "Apply face REMAPPING alist to SPEC.
@@ -250,16 +278,34 @@ avoid inheritance cycles."
 ATTRIBUTE is usually `:foreground' or `:background'.  REMAPPING is an
 optional face-remapping alist.  Return nil when the attribute is
 unspecified or cannot be resolved to a color."
-  (let ((spec (slothbar-color--remap-spec face remapping)))
+  (let ((spec (if remapping
+                  (slothbar-color--remap-spec face remapping)
+                face)))
     (cond
      ((and spec (symbolp spec) (facep spec))
-      (let ((value (slothbar-color--face-attribute-inherited
-                    spec attribute frame)))
+      (let ((value (slothbar-color--attribute-inherited
+                    spec attribute frame remapping nil nil)))
         (when (stringp value)
           (slothbar-color-from-name value))))
      ((null spec) nil)
      ((and (symbolp spec) (eq spec face)) nil)
-     (t (slothbar-color-resolve spec attribute frame)))))
+     (t (slothbar-color-resolve spec attribute frame remapping)))))
+
+(defun slothbar-color-face-attribute-value
+    (face attribute &optional frame remapping)
+  "Return FACE's resolved value for ATTRIBUTE on FRAME.
+Walk `:inherit' and `default', applying REMAPPING to faces in the chain.
+Return nil when ATTRIBUTE is unspecified.  For boolean and decoration
+attributes such as `:underline' and `:inverse-video', an explicit nil
+overrides inherited values."
+  (let ((value (slothbar-color--attribute-inherited
+                face attribute frame remapping
+                (and (memq attribute
+                           slothbar-color--nil-specified-attributes)
+                     t)
+                nil)))
+    (unless (eq value slothbar-color--attribute-unspecified)
+      value)))
 
 (defun slothbar-color-resolve (spec &optional attribute frame remapping)
   "Resolve SPEC to a `slothbar-color-rgb', or nil.
@@ -274,15 +320,159 @@ REMAPPING is an optional face-remapping alist."
       (let* ((face (plist-get spec :face))
              (attribute (or (plist-get spec :attribute) attribute :foreground))
              (fallback (plist-get spec :fallback)))
-        (or (slothbar-color-face-attribute face attribute frame)
-            (and fallback (slothbar-color-resolve fallback attribute frame)))))
+        (or (slothbar-color-face-attribute face attribute frame remapping)
+            (and fallback
+                 (slothbar-color-resolve fallback attribute frame
+                                         remapping)))))
      ((and spec (symbolp spec) (facep spec))
-      (slothbar-color-face-attribute spec (or attribute :foreground) frame))
+      (slothbar-color-face-attribute spec (or attribute :foreground) frame
+                                     remapping))
      ((stringp spec)
       (slothbar-color-from-name spec))
      ((listp spec)
       (slothbar-color-from-plist spec))
      (t nil))))
+
+;;; text styles
+
+(cl-defstruct
+    (slothbar-text-style
+     (:constructor slothbar-text-style-create)
+     (:copier nil))
+  "Resolved face attributes for slothbar text.
+FOREGROUND and BACKGROUND are `slothbar-color-rgb' values.  FAMILY,
+FOUNDRY, WEIGHT, SLANT, WIDTH, HEIGHT, UNDERLINE, OVERLINE,
+STRIKE-THROUGH, BOX, and INVERSE-VIDEO hold the resolved face attribute
+values.  Decoration and box values are preserved as Emacs face attribute
+values.  Nil means unspecified or off."
+  (foreground nil)
+  (background nil)
+  (family nil)
+  (foundry nil)
+  (weight nil)
+  (slant nil)
+  (width nil)
+  (height nil)
+  (underline nil)
+  (overline nil)
+  (strike-through nil)
+  (box nil)
+  (inverse-video nil))
+
+(cl-defmethod cl-print-object ((style slothbar-text-style) stream)
+  "Print STYLE compactly to STREAM for use in Help and `cl-prin1'."
+  (princ (format "#<slothbar-text-style fg=%s bg=%s weight=%s slant=%s>"
+                 (cl-prin1-to-string
+                  (slothbar-text-style-foreground style))
+                 (cl-prin1-to-string
+                  (slothbar-text-style-background style))
+                 (slothbar-text-style-weight style)
+                 (slothbar-text-style-slant style))
+         stream))
+
+(defun slothbar-color--style-merge (style fallback)
+  "Return STYLE with nil attributes filled from FALLBACK style."
+  (cond
+   ((null style) fallback)
+   ((null fallback) style)
+   (t
+    (slothbar-text-style-create
+     :foreground (or (slothbar-text-style-foreground style)
+                     (slothbar-text-style-foreground fallback))
+     :background (or (slothbar-text-style-background style)
+                     (slothbar-text-style-background fallback))
+     :family (or (slothbar-text-style-family style)
+                 (slothbar-text-style-family fallback))
+     :foundry (or (slothbar-text-style-foundry style)
+                  (slothbar-text-style-foundry fallback))
+     :weight (or (slothbar-text-style-weight style)
+                 (slothbar-text-style-weight fallback))
+     :slant (or (slothbar-text-style-slant style)
+                (slothbar-text-style-slant fallback))
+     :width (or (slothbar-text-style-width style)
+                (slothbar-text-style-width fallback))
+     :height (or (slothbar-text-style-height style)
+                 (slothbar-text-style-height fallback))
+     :underline (or (slothbar-text-style-underline style)
+                    (slothbar-text-style-underline fallback))
+     :overline (or (slothbar-text-style-overline style)
+                   (slothbar-text-style-overline fallback))
+     :strike-through (or (slothbar-text-style-strike-through style)
+                         (slothbar-text-style-strike-through fallback))
+     :box (or (slothbar-text-style-box style)
+              (slothbar-text-style-box fallback))
+     :inverse-video (or (slothbar-text-style-inverse-video style)
+                        (slothbar-text-style-inverse-video fallback))))))
+
+(defun slothbar-color--face-style (face frame remapping)
+  "Return a `slothbar-text-style' for FACE on FRAME with REMAPPING.
+FACE is a face symbol already remapped by the caller."
+  (slothbar-text-style-create
+   :foreground (slothbar-color-face-attribute
+                face :foreground frame remapping)
+   :background (slothbar-color-face-attribute
+                face :background frame remapping)
+   :family (slothbar-color-face-attribute-value
+            face :family frame remapping)
+   :foundry (slothbar-color-face-attribute-value
+             face :foundry frame remapping)
+   :weight (slothbar-color-face-attribute-value
+            face :weight frame remapping)
+   :slant (slothbar-color-face-attribute-value
+           face :slant frame remapping)
+   :width (slothbar-color-face-attribute-value
+           face :width frame remapping)
+   :height (slothbar-color-face-attribute-value
+            face :height frame remapping)
+   :underline (slothbar-color-face-attribute-value
+               face :underline frame remapping)
+   :overline (slothbar-color-face-attribute-value
+              face :overline frame remapping)
+   :strike-through (slothbar-color-face-attribute-value
+                    face :strike-through frame remapping)
+   :box (slothbar-color-face-attribute-value
+         face :box frame remapping)
+   :inverse-video (and (slothbar-color-face-attribute-value
+                        face :inverse-video frame remapping)
+                       t)))
+
+(defun slothbar-color-resolve-style (spec &optional frame remapping)
+  "Resolve SPEC to a `slothbar-text-style' or nil.
+SPEC may be a face symbol, a `slothbar-color-rgb', a color string, a color
+plist, or a `(:face FACE :fallback SPEC)' plist.  FRAME selects the face
+context.  REMAPPING is an optional face-remapping alist."
+  (let ((spec (if remapping
+                  (slothbar-color--remap-spec spec remapping)
+                spec)))
+    (cond
+     ((null spec) nil)
+     ((and (symbolp spec) (facep spec))
+      (slothbar-color--face-style spec frame remapping))
+     ((and (consp spec) (eq (car spec) :face))
+      (let* ((face (plist-get spec :face))
+             (fallback (plist-get spec :fallback))
+             (style (and face
+                         (slothbar-color-resolve-style face frame remapping)))
+             (fallback-style
+              (and fallback
+                   (slothbar-color-resolve-style fallback frame remapping))))
+        (slothbar-color--style-merge style fallback-style)))
+     ((slothbar-color-rgb-p spec)
+      (slothbar-text-style-create :foreground spec))
+     ((stringp spec)
+      (when-let* ((color (slothbar-color-from-name spec)))
+        (slothbar-text-style-create :foreground color)))
+     ((listp spec)
+      (slothbar-text-style-create :foreground
+                                  (slothbar-color-from-plist spec)))
+     (t nil))))
+
+(defun slothbar-color-face-style (face &optional frame remapping)
+  "Return a `slothbar-text-style' for FACE on FRAME.
+Resolve all face attributes through `:inherit' and `default', applying
+REMAPPING to faces in the chain.  FACE may also be a color or `:face'
+spec accepted by `slothbar-color-resolve-style'."
+  (slothbar-color-resolve-style face frame remapping))
 
 ;;; foreground colors
 
@@ -431,19 +621,40 @@ falls back to the corresponding legacy `slothbar-color-*' value."
   :type '(vector sexp sexp sexp sexp sexp sexp sexp sexp sexp sexp)
   :group 'slothbar)
 
-(defun slothbar-color--gen-color-map (&optional remapping frame)
-  "Generate the ^0-^9 foreground color map from `slothbar-color-map-faces'.
-REMAPPING is an optional face-remapping alist.  FRAME selects the face
-context."
+(defun slothbar-color--gen-style-palette (&optional remapping frame)
+  "Generate the ^0-^9 `slothbar-text-style' vector for REMAPPING.
+Use `slothbar-color-map-faces' for faces, applying FRAME as the face
+context.  When a face does not resolve a foreground color, fall back to
+the corresponding legacy `slothbar-color-*' value."
   (let ((fallback (slothbar-color--legacy-color-map))
         (faces slothbar-color-map-faces)
         (vec (make-vector 10 nil)))
     (dotimes (i (length vec))
       (let* ((face (and (< i (length faces)) (aref faces i)))
-             (color (and face
-                         (slothbar-color-resolve
-                          face :foreground frame remapping))))
-        (aset vec i (or color (aref fallback i)))))
+             (style (and face
+                         (slothbar-color-resolve-style
+                          face frame remapping))))
+        (unless style
+          (setq style (slothbar-text-style-create)))
+        (unless (slothbar-text-style-foreground style)
+          (setf (slothbar-text-style-foreground style)
+                (aref fallback i)))
+        (aset vec i style)))
+    vec))
+
+(defun slothbar-color-style-palette (&optional remapping frame)
+  "Return the resolved ^0-^9 `slothbar-text-style' vector for REMAPPING.
+FRAME optionally selects the face context."
+  (slothbar-color--gen-style-palette remapping frame))
+
+(defun slothbar-color--gen-color-map (&optional remapping frame)
+  "Generate the ^0-^9 foreground color map from `slothbar-color-map-faces'.
+REMAPPING is an optional face-remapping alist.  FRAME selects the face
+context."
+  (let* ((styles (slothbar-color--gen-style-palette remapping frame))
+         (vec (make-vector 10 nil)))
+    (dotimes (i (length vec))
+      (aset vec i (slothbar-text-style-foreground (aref styles i))))
     vec))
 
 (defun slothbar-color-palette (&optional remapping frame)

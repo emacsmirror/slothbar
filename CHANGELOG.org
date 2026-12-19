@@ -25,13 +25,24 @@ internal and configuration APIs may still change between releases.
 - Apply bar and module face remappings to `^0`–`^9` palette resolution and
   cache resolved palettes per bar and module, invalidating on theme and
   configuration changes.
+- Add `slothbar-text-style` and full face attribute resolution through
+  `slothbar-color-face-style`, `slothbar-color-face-attribute-value`, and
+  `slothbar-color-resolve-style`, covering foreground, background, family,
+  foundry, weight, slant, width, height, underline, overline,
+  strike-through, box, and inverse-video.  Explicit nil overrides inherited
+  decoration and boolean attributes.
+- Add cached style palettes per bar and module via
+  `slothbar-bar-style-palette` and `slothbar-module-style-palette`, plus
+  base face style resolution helpers, sharing palette cache invalidation.
 
 *** Tests
 
 - Add unit coverage for face inheritance resolution, palette fallback,
   bar/module face lookup, module color defaults, face remapping and palette
   caching, bar face configuration updates, module face color resolution,
-  theme-change palette invalidation, and palette-aware text draw ops.
+  theme-change palette invalidation, palette-aware text draw ops, full face
+  style resolution, style palette fallbacks, and cached bar/module style
+  palettes.
 
 * 0.34.2 - 2026-12-18
 

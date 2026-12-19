@@ -90,6 +90,8 @@ Each entry is (X Y WIDTH HEIGHT DATA), with DATA as unibyte RGBA bytes.")
   (face-remapping nil)
   palette-cache
   palette-key
+  style-palette-cache
+  style-palette-key
   (icon nil :type '(or character alist)
         :documentation "Either a single character or an alist as expected by
 `slothbar-color-choose-icon'.")

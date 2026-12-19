@@ -2408,6 +2408,37 @@
   "Alternative test face for slothbar color resolution."
   :group 'slothbar)
 
+(defface slothbar-unit-style-parent-face
+  '((t :foreground "#123456" :background "#654321"
+       :family "DejaVu Sans" :foundry "unknown"
+       :weight bold :slant italic :width condensed :height 1.25
+       :underline t :overline "#ff0000"
+       :strike-through (:color "#00ff00" :style wave)
+       :box (:line-width 1 :color "#0000ff")
+       :inverse-video t))
+  "Parent test face for slothbar style resolution."
+  :group 'slothbar)
+
+(defface slothbar-unit-style-child-face
+  '((t :inherit slothbar-unit-style-parent-face))
+  "Child test face for slothbar style resolution."
+  :group 'slothbar)
+
+(defface slothbar-unit-style-override-face
+  '((t :inherit slothbar-unit-style-parent-face
+       :family "Other Family"
+       :weight normal
+       :underline nil
+       :inverse-video nil))
+  "Style overriding test face for slothbar style resolution."
+  :group 'slothbar)
+
+(defface slothbar-unit-style-alt-face
+  '((t :foreground "#abcdef" :weight bold :slant oblique
+       :underline "#00ff00" :inverse-video t))
+  "Alternative test face for slothbar style resolution."
+  :group 'slothbar)
+
 (ert-deftest slothbar-unit-color-face-resolver ()
   "Face colors resolve through inheritance and explicit color specs."
   (let ((fg (slothbar-color-from-name "#112233"))
@@ -2589,6 +2620,147 @@
     (should (equal (slothbar-color-from-name "#abcdef")
                    (slothbar--module-foreground-color-for explicit-module)))))
 
+(ert-deftest slothbar-unit-style-face-resolution ()
+  "Face styles resolve all attributes through inheritance and remapping."
+  (let* ((parent (slothbar-color-face-style
+                  'slothbar-unit-style-parent-face))
+         (child (slothbar-color-face-style
+                 'slothbar-unit-style-child-face))
+         (override (slothbar-color-face-style
+                    'slothbar-unit-style-override-face))
+         (alt (slothbar-color-face-style
+               'slothbar-unit-style-alt-face))
+         (remapped (slothbar-color-face-style
+                    'slothbar-unit-style-child-face nil
+                    '((slothbar-unit-style-parent-face
+                       . slothbar-unit-style-alt-face)))))
+    (dolist (style (list parent child))
+      (should (equal (slothbar-color-from-name "#123456")
+                     (slothbar-text-style-foreground style)))
+      (should (equal (slothbar-color-from-name "#654321")
+                     (slothbar-text-style-background style)))
+      (should (equal "DejaVu Sans" (slothbar-text-style-family style)))
+      (should (equal "unknown" (slothbar-text-style-foundry style)))
+      (should (eq 'bold (slothbar-text-style-weight style)))
+      (should (eq 'italic (slothbar-text-style-slant style)))
+      (should (eq 'condensed (slothbar-text-style-width style)))
+      (should (= 1.25 (slothbar-text-style-height style)))
+      (should (eq t (slothbar-text-style-underline style)))
+      (should (equal "#ff0000" (slothbar-text-style-overline style)))
+      (should (equal '(:color "#00ff00" :style wave)
+                     (slothbar-text-style-strike-through style)))
+      (should (equal '(:line-width 1 :color "#0000ff")
+                     (slothbar-text-style-box style)))
+      (should (eq t (slothbar-text-style-inverse-video style))))
+    ;; Explicit nil overrides inherited decoration and boolean attributes.
+    (should (equal "Other Family"
+                   (slothbar-text-style-family override)))
+    (should (eq 'normal (slothbar-text-style-weight override)))
+    (should (eq 'italic (slothbar-text-style-slant override)))
+    (should-not (slothbar-text-style-underline override))
+    (should-not (slothbar-text-style-inverse-video override))
+    (should (eq t (slothbar-text-style-underline
+                   (slothbar-color-face-style
+                    'slothbar-unit-style-child-face))))
+    (should (eq t (slothbar-color-face-attribute-value
+                   'slothbar-unit-style-parent-face :underline)))
+    (should-not (slothbar-color-face-attribute-value
+                 'slothbar-unit-style-override-face :underline))
+    (should (eq 'italic (slothbar-color-face-attribute-value
+                         'slothbar-unit-style-override-face :slant)))
+    ;; Remapping applies to the requested face and inherited parents.
+    (should (equal (slothbar-color-from-name "#abcdef")
+                   (slothbar-text-style-foreground alt)))
+    (should (eq 'bold (slothbar-text-style-weight alt)))
+    (should (eq 'oblique (slothbar-text-style-slant alt)))
+    (should (equal (slothbar-color-from-name "#abcdef")
+                   (slothbar-text-style-foreground remapped)))
+    (should (eq 'bold (slothbar-text-style-weight remapped)))
+    (should (eq t (slothbar-text-style-inverse-video remapped)))
+    ;; Style specs and fallbacks.
+    (should (equal (slothbar-color-from-name "#112233")
+                   (slothbar-text-style-foreground
+                    (slothbar-color-resolve-style "#112233"))))
+    (should (equal (slothbar-color-from-name "#112233")
+                   (slothbar-text-style-foreground
+                    (slothbar-color-resolve-style
+                     '(:face slothbar-unit-missing-face
+                             :fallback "#112233")))))
+    (should-not (slothbar-color-face-style 'slothbar-unit-missing-face))))
+
+(ert-deftest slothbar-unit-style-palette ()
+  "Style palettes resolve all face attributes and legacy fallbacks."
+  (let* ((slothbar-color-map-faces
+          (vector 'slothbar-unit-style-parent-face
+                  nil
+                  'slothbar-unit-color-parent-face))
+         (palette (slothbar-color-style-palette))
+         (remapped (slothbar-color-style-palette
+                    '((slothbar-unit-style-parent-face
+                       . slothbar-unit-style-alt-face)))))
+    (should (equal (slothbar-color-from-name "#123456")
+                   (slothbar-text-style-foreground (aref palette 0))))
+    (should (eq 'bold (slothbar-text-style-weight (aref palette 0))))
+    (should (eq t (slothbar-text-style-underline (aref palette 0))))
+    (should (equal (aref (slothbar-color--legacy-color-map) 1)
+                   (slothbar-text-style-foreground (aref palette 1))))
+    (should-not (slothbar-text-style-weight (aref palette 1)))
+    (should (equal (slothbar-color-from-name "#112233")
+                   (slothbar-text-style-foreground (aref palette 2))))
+    ;; Remapping applies to palette entries.
+    (should (equal (slothbar-color-from-name "#abcdef")
+                   (slothbar-text-style-foreground (aref remapped 0))))
+    (should (eq 'oblique (slothbar-text-style-slant (aref remapped 0))))
+    (should (equal (aref (slothbar-color--gen-color-map) 0)
+                   (slothbar-text-style-foreground (aref palette 0))))))
+
+(ert-deftest slothbar-unit-style-palette-cache ()
+  "Bar and module style palettes cache by face config and remapping."
+  (let* ((bar (slothbar-create
+               :config (list :face 'slothbar-unit-style-child-face
+                             :face-remapping
+                             '((slothbar-warning
+                                . slothbar-unit-style-parent-face)
+                               (slothbar-critical
+                                . slothbar-unit-style-parent-face)))))
+         (module (slothbar-module-create
+                  :name "styles" :width 10
+                  :face 'slothbar-unit-style-alt-face
+                  :face-remapping
+                  '((slothbar-warning
+                     . slothbar-unit-style-alt-face)))))
+    (setf (slothbar-module-bar module) bar
+          (slothbar-module-list bar) (list module))
+    (let ((bar-styles (slothbar-bar-style-palette bar))
+          (module-styles (slothbar-module-style-palette module)))
+      (should (eq bar-styles (slothbar-bar-style-palette bar)))
+      (should (eq bar-styles (slothbar-style-palette-cache bar)))
+      (should (eq module-styles
+                  (slothbar-module-style-palette module)))
+      (should (eq module-styles
+                  (slothbar-module-style-palette-cache module)))
+      ;; Bar remapping applies to index 3; module remapping overrides it.
+      (should (eq 'bold (slothbar-text-style-weight (aref bar-styles 3))))
+      (should (eq 'oblique
+                  (slothbar-text-style-slant (aref module-styles 3))))
+      (should (eq 'bold (slothbar-text-style-weight (aref module-styles 4))))
+      ;; Base face style resolution uses the same remappings.
+      (should (eq 'italic
+                  (slothbar-text-style-slant
+                   (slothbar--bar-face-style bar))))
+      (should (eq 'bold (slothbar-text-style-weight
+                         (slothbar--module-face-style module))))
+      (slothbar--invalidate-bar-palette bar)
+      (should-not (slothbar-style-palette-cache bar))
+      (should-not (slothbar-module-style-palette-cache module))
+      ;; Changing a module remapping updates its style palette.
+      (setf (slothbar-module-face-remapping module)
+            '((slothbar-warning
+               . slothbar-unit-style-parent-face)))
+      (should (eq 'italic
+                  (slothbar-text-style-slant
+                   (aref (slothbar-module-style-palette module) 3)))))))
+
 (ert-deftest slothbar-unit-face-palette-theme-invalidation ()
   "Theme changes clear cached bar and module palettes."
   (let* ((bar (slothbar-create :config '(:id "theme-cache")))
@@ -2599,11 +2771,17 @@
           (slothbar-module-list bar) (list module))
     (slothbar-bar-palette bar)
     (slothbar-module-palette module)
+    (slothbar-bar-style-palette bar)
+    (slothbar-module-style-palette module)
     (should (slothbar-palette-cache bar))
     (should (slothbar-module-palette-cache module))
+    (should (slothbar-style-palette-cache bar))
+    (should (slothbar-module-style-palette-cache module))
     (slothbar--on-theme-change nil)
     (should-not (slothbar-palette-cache bar))
-    (should-not (slothbar-module-palette-cache module))))
+    (should-not (slothbar-module-palette-cache module))
+    (should-not (slothbar-style-palette-cache bar))
+    (should-not (slothbar-module-style-palette-cache module))))
 
 (ert-deftest slothbar-unit-text-draw-ops-palette ()
   "Text draw ops can use a module-specific palette vector."
