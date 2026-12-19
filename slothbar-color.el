@@ -120,6 +120,60 @@
   "Face for link text in the slothbar palette."
   :group 'slothbar)
 
+(defface slothbar-bg
+  '((t :inherit slothbar-default))
+  "Default background face for the slothbar background palette."
+  :group 'slothbar)
+
+(defface slothbar-bg-cursor
+  '((t :inherit (cursor slothbar-default)))
+  "Face for cursor backgrounds in the slothbar background palette."
+  :group 'slothbar)
+
+(defface slothbar-bg-ffap
+  '((t :inherit (ffap slothbar-default)))
+  "Face for ffap backgrounds in the slothbar background palette."
+  :group 'slothbar)
+
+(defface slothbar-bg-highlight
+  '((t :inherit (highlight slothbar-default)))
+  "Face for highlight backgrounds in the slothbar background palette."
+  :group 'slothbar)
+
+(defface slothbar-bg-region
+  '((t :inherit (region slothbar-default)))
+  "Face for region backgrounds in the slothbar background palette."
+  :group 'slothbar)
+
+(defface slothbar-bg-blueish
+  '((((background dark)) :background "#265fbf")
+    (((background light)) :background "#82aaff"))
+  "Face for blueish backgrounds in the slothbar background palette."
+  :group 'slothbar)
+
+(defface slothbar-bg-amaranthish
+  '((((background dark)) :background "#e52b50")
+    (((background light)) :background "#c792ea"))
+  "Face for amaranthish backgrounds in the slothbar background palette."
+  :group 'slothbar)
+
+(defface slothbar-bg-pinkish
+  '((((background dark)) :background "#ff6eb4")
+    (((background light)) :background "#ff6eb4"))
+  "Face for pinkish backgrounds in the slothbar background palette."
+  :group 'slothbar)
+
+(defface slothbar-bg-orangeish
+  '((((background dark)) :background "#b21f00")
+    (((background light)) :background "#f78c6c"))
+  "Face for orangeish backgrounds in the slothbar background palette."
+  :group 'slothbar)
+
+(defface slothbar-bg-tooltip
+  '((t :inherit (tooltip slothbar-default)))
+  "Face for tooltip backgrounds in the slothbar background palette."
+  :group 'slothbar)
+
 ;;; colors
 
 (cl-defstruct
@@ -273,6 +327,32 @@ avoid inheritance cycles."
       copy))
    (t spec)))
 
+(defun slothbar-color-resolve (spec &optional attribute frame remapping)
+  "Resolve SPEC to a `slothbar-color-rgb', or nil.
+SPEC may be a `slothbar-color-rgb', a color string, a color plist, a face
+symbol, or a `(:face FACE :attribute ATTRIBUTE :fallback SPEC)' plist.
+ATTRIBUTE defaults to `:foreground'.  FRAME selects the face context.
+REMAPPING is an optional face-remapping alist."
+  (let ((spec (slothbar-color--remap-spec spec remapping)))
+    (cond
+     ((slothbar-color-rgb-p spec) spec)
+     ((and (consp spec) (eq (car spec) :face))
+      (let* ((face (plist-get spec :face))
+             (attribute (or (plist-get spec :attribute) attribute :foreground))
+             (fallback (plist-get spec :fallback)))
+        (or (slothbar-color-face-attribute face attribute frame remapping)
+            (and fallback
+                 (slothbar-color-resolve fallback attribute frame
+                                         remapping)))))
+     ((and spec (symbolp spec) (facep spec))
+      (slothbar-color-face-attribute spec (or attribute :foreground) frame
+                                     remapping))
+     ((stringp spec)
+      (slothbar-color-from-name spec))
+     ((listp spec)
+      (slothbar-color-from-plist spec))
+     (t nil))))
+
 (defun slothbar-color-face-attribute (face attribute &optional frame remapping)
   "Return FACE's color ATTRIBUTE on FRAME as a `slothbar-color-rgb'.
 ATTRIBUTE is usually `:foreground' or `:background'.  REMAPPING is an
@@ -306,32 +386,6 @@ overrides inherited values."
                 nil)))
     (unless (eq value slothbar-color--attribute-unspecified)
       value)))
-
-(defun slothbar-color-resolve (spec &optional attribute frame remapping)
-  "Resolve SPEC to a `slothbar-color-rgb', or nil.
-SPEC may be a `slothbar-color-rgb', a color string, a color plist, a face
-symbol, or a `(:face FACE :attribute ATTRIBUTE :fallback SPEC)' plist.
-ATTRIBUTE defaults to `:foreground'.  FRAME selects the face context.
-REMAPPING is an optional face-remapping alist."
-  (let ((spec (slothbar-color--remap-spec spec remapping)))
-    (cond
-     ((slothbar-color-rgb-p spec) spec)
-     ((and (consp spec) (eq (car spec) :face))
-      (let* ((face (plist-get spec :face))
-             (attribute (or (plist-get spec :attribute) attribute :foreground))
-             (fallback (plist-get spec :fallback)))
-        (or (slothbar-color-face-attribute face attribute frame remapping)
-            (and fallback
-                 (slothbar-color-resolve fallback attribute frame
-                                         remapping)))))
-     ((and spec (symbolp spec) (facep spec))
-      (slothbar-color-face-attribute spec (or attribute :foreground) frame
-                                     remapping))
-     ((stringp spec)
-      (slothbar-color-from-name spec))
-     ((listp spec)
-      (slothbar-color-from-plist spec))
-     (t nil))))
 
 ;;; text styles
 
@@ -473,6 +527,40 @@ Resolve all face attributes through `:inherit' and `default', applying
 REMAPPING to faces in the chain.  FACE may also be a color or `:face'
 spec accepted by `slothbar-color-resolve-style'."
   (slothbar-color-resolve-style face frame remapping))
+
+(defun slothbar-color-resolve-bg-style (spec &optional frame remapping)
+  "Resolve background palette SPEC to a `slothbar-text-style' or nil.
+Like `slothbar-color-resolve-style' but color values fill the style's
+BACKGROUND attribute.  Face symbols resolve their full face style so
+`:background' is available.  FRAME selects the face context.  REMAPPING
+is an optional face-remapping alist."
+  (let ((spec (if remapping
+                  (slothbar-color--remap-spec spec remapping)
+                spec)))
+    (cond
+     ((null spec) nil)
+     ((and (symbolp spec) (facep spec))
+      (slothbar-color--face-style spec frame remapping))
+     ((and (consp spec) (eq (car spec) :face))
+      (let* ((face (plist-get spec :face))
+             (fallback (plist-get spec :fallback))
+             (style (and face
+                         (slothbar-color-resolve-bg-style
+                          face frame remapping)))
+             (fallback-style
+              (and fallback
+                   (slothbar-color-resolve-bg-style
+                    fallback frame remapping))))
+        (slothbar-color--style-merge style fallback-style)))
+     ((slothbar-color-rgb-p spec)
+      (slothbar-text-style-create :background spec))
+     ((stringp spec)
+      (when-let* ((color (slothbar-color-from-name spec)))
+        (slothbar-text-style-create :background color)))
+     ((listp spec)
+      (slothbar-text-style-create :background
+                                  (slothbar-color-from-plist spec)))
+     (t nil))))
 
 ;;; foreground colors
 
@@ -662,6 +750,38 @@ context."
 FRAME optionally selects the face context."
   (slothbar-color--gen-color-map remapping frame))
 
+(defcustom slothbar-color-map-bg-faces
+  (vector 'slothbar-bg 'slothbar-bg-cursor 'slothbar-bg-ffap
+          'slothbar-bg-highlight 'slothbar-bg-region 'slothbar-bg-blueish
+          'slothbar-bg-amaranthish 'slothbar-bg-pinkish
+          'slothbar-bg-orangeish 'slothbar-bg-tooltip)
+  "Faces or background specs corresponding to background codes 0-9.
+Each element is resolved with `slothbar-color-resolve-bg-style'.  A nil
+element or a face with no explicit background means no background fill
+for that code."
+  :type '(vector sexp sexp sexp sexp sexp sexp sexp sexp sexp sexp)
+  :group 'slothbar)
+
+(defun slothbar-color--gen-bg-style-palette (&optional remapping frame)
+  "Generate the 0-9 background `slothbar-text-style' vector for REMAPPING.
+Use `slothbar-color-map-bg-faces' and FRAME as the face context."
+  (let ((faces slothbar-color-map-bg-faces)
+        (vec (make-vector 10 nil)))
+    (dotimes (i (length vec))
+      (let ((face (and (< i (length faces)) (aref faces i)))
+            (style nil))
+        (when face
+          (setq style (slothbar-color-resolve-bg-style
+                       face frame remapping)))
+        (aset vec i (or style (slothbar-text-style-create)))))
+    vec))
+
+(defun slothbar-color-bg-style-palette (&optional remapping frame)
+  "Return the resolved 0-9 background `slothbar-text-style' vector.
+REMAPPING is an optional face-remapping alist.  FRAME optionally selects
+the face context."
+  (slothbar-color--gen-bg-style-palette remapping frame))
+
 (defcustom slothbar-color-map-fg (slothbar-color--gen-color-map)
   "The resolved foreground color map corresponding to color codes ^0-^9.
 Generated from `slothbar-color-map-faces', falling back to legacy
@@ -770,15 +890,17 @@ Parenthesized forms are read with `read-from-string' so nested lists work.")
 If COLOR isn't a colorcode a list containing COLOR is returned."
   (if (and (> (length color) 1)
            (= (elt color 0) ?^))
-      (let ((foreground (elt color 1))
-            (background (if (> (length color) 2)
-                            (elt color 2)
-                          :reset))
-            (till-next (if (> (length color) 3)
-                           (elt color 3)
-                         (when (and (> (length color) 2)
-                                    (= (elt color 2) ?~))
-                           (elt color 2)))))
+      (let* ((foreground (elt color 1))
+             (background-char (and (> (length color) 2)
+                                   (elt color 2)))
+             (background (if (and background-char
+                                  (not (eq background-char ?~)))
+                             background-char
+                           :reset))
+             (till-next (if (> (length color) 3)
+                            (elt color 3)
+                          (and (eq background-char ?~)
+                               background-char))))
         (cl-case foreground
           ;; Normalize colors
           (?n '((:bg :reset)
@@ -810,8 +932,7 @@ If COLOR isn't a colorcode a list containing COLOR is returned."
              (:bg ,(if (characterp background)
                        (string-to-number (string background))
                      :reset))
-             (:fg ,(string-to-number (string foreground)))
-             (:reverse nil)))))
+             (:fg ,(string-to-number (string foreground)))))))
     (list color)))
 
 (defun slothbar-color--next-code (string pos)

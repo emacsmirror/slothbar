@@ -1551,7 +1551,10 @@ See `slothbar-wayland-hide-style' for how the surface is taken off screen."
     (puthash module
              (slothbar-text-draw-ops
               (slothbar-module-text-layout module)
-              (slothbar-module-palette module))
+              (slothbar-module-style-palette module)
+              (slothbar-module-bg-style-palette module)
+              (slothbar--module-background-color-for
+               module (slothbar-backend-wayland-surface-bar surface)))
              (slothbar-backend-wayland-surface-module-ops surface))))
 
 (cl-defmethod slothbar-backend-reset-module-cache

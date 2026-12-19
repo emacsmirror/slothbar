@@ -148,6 +148,8 @@ Incremented when theme-derived face colors may have changed.")
   palette-key
   style-palette-cache
   style-palette-key
+  bg-style-palette-cache
+  bg-style-palette-key
   display-backend
   output
   surface
@@ -444,6 +446,24 @@ FRAME optionally selects the face context."
           (and bar (slothbar--bar-face bar))
           (and bar (slothbar--bar-face-remapping bar)))))
 
+(defun slothbar--bar-bg-palette-key (bar)
+  "Return BAR's background palette cache key."
+  (let ((remapping (slothbar--bar-face-remapping bar)))
+    (list slothbar--palette-generation
+          slothbar-color-map-bg-faces
+          (slothbar--bar-face bar)
+          remapping)))
+
+(defun slothbar--module-bg-palette-key (module)
+  "Return MODULE's background palette cache key."
+  (let ((bar (slothbar-module--bar module)))
+    (list slothbar--palette-generation
+          slothbar-color-map-bg-faces
+          (slothbar--module-face module)
+          (slothbar--module-face-remapping module)
+          (and bar (slothbar--bar-face bar))
+          (and bar (slothbar--bar-face-remapping bar)))))
+
 (defun slothbar-bar-palette (bar)
   "Return BAR's cached resolved foreground color palette vector.
 BAR's face remapping is applied to `slothbar-color-map-faces' and the
@@ -506,21 +526,56 @@ and the result is cached on MODULE."
               (slothbar-module-style-palette-key module) key)
         palette))))
 
+(defun slothbar-bar-bg-style-palette (bar)
+  "Return BAR's cached resolved background style palette vector.
+BAR's face remapping is applied to `slothbar-color-map-bg-faces' and the
+result is cached on BAR."
+  (if (null bar)
+      (slothbar-color-bg-style-palette nil)
+    (let ((key (slothbar--bar-bg-palette-key bar)))
+      (if (and (slothbar-bg-style-palette-cache bar)
+               (equal key (slothbar-bg-style-palette-key bar)))
+          (slothbar-bg-style-palette-cache bar)
+        (let ((palette (slothbar-color-bg-style-palette
+                        (slothbar--bar-face-remapping bar))))
+          (setf (slothbar-bg-style-palette-cache bar) palette
+                (slothbar-bg-style-palette-key bar) key)
+          palette)))))
+
+(defun slothbar-module-bg-style-palette (module)
+  "Return MODULE's cached resolved background style palette vector.
+BAR and MODULE face remappings are applied to
+`slothbar-color-map-bg-faces' and the result is cached on MODULE."
+  (let* ((bar (slothbar-module--bar module))
+         (remapping (slothbar--effective-face-remapping bar module))
+         (key (slothbar--module-bg-palette-key module)))
+    (if (and (slothbar-module-bg-style-palette-cache module)
+             (equal key (slothbar-module-bg-style-palette-key module)))
+        (slothbar-module-bg-style-palette-cache module)
+      (let ((palette (slothbar-color-bg-style-palette remapping)))
+        (setf (slothbar-module-bg-style-palette-cache module) palette
+              (slothbar-module-bg-style-palette-key module) key)
+        palette))))
+
 (defun slothbar--invalidate-module-palette (module)
-  "Clear MODULE's cached resolved color and style palettes."
+  "Clear MODULE's cached resolved color, style, and background palettes."
   (when (slothbar-module-p module)
     (setf (slothbar-module-palette-cache module) nil
           (slothbar-module-palette-key module) nil
           (slothbar-module-style-palette-cache module) nil
-          (slothbar-module-style-palette-key module) nil)))
+          (slothbar-module-style-palette-key module) nil
+          (slothbar-module-bg-style-palette-cache module) nil
+          (slothbar-module-bg-style-palette-key module) nil)))
 
 (defun slothbar--invalidate-bar-palette (bar)
-  "Clear BAR's and its modules' cached resolved color and style palettes."
+  "Clear BAR's and its modules' cached resolved palettes."
   (when (slothbar-p bar)
     (setf (slothbar-palette-cache bar) nil
           (slothbar-palette-key bar) nil
           (slothbar-style-palette-cache bar) nil
-          (slothbar-style-palette-key bar) nil)
+          (slothbar-style-palette-key bar) nil
+          (slothbar-bg-style-palette-cache bar) nil
+          (slothbar-bg-style-palette-key bar) nil)
     (dolist (module (or (slothbar-module-list bar) slothbar--modules))
       (slothbar--invalidate-module-palette module))))
 

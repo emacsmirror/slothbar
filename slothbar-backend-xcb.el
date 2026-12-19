@@ -944,7 +944,9 @@ This is done in the xcb BACKEND."
              (pens (slothbar-backend-xcb--module-surface-pens surface)))
         (dolist (op (slothbar-text-draw-ops
                      (slothbar-module-text-layout module)
-                     (slothbar-module-palette module)))
+                     (slothbar-module-style-palette module)
+                     (slothbar-module-bg-style-palette module)
+                     (slothbar--module-background-color-for module)))
           (let* ((color (slothbar-draw-op-color op))
                  (key (and color
                            (list (slothbar-color-rgb-red color)

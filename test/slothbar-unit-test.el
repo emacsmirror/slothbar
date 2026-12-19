@@ -295,7 +295,7 @@
 (defun slothbar-unit--glyph (char x)
   "Create a glyph position for CHAR at X."
   (fontsloth-layout-glyph-position-create
-   :parent char :x x :y 0 :width 5 :height 10))
+   :parent char :x x :y -10 :width 5 :height 10))
 
 (ert-deftest slothbar-unit-text-draw-ops ()
   "Color commands split glyph runs and switch their colors."
@@ -1395,12 +1395,18 @@
 (ert-deftest slothbar-unit-color-parse-embedded-codes ()
   "Color codes parse correctly after literal text."
   (should (equal (slothbar-color-parse-string "a^1b")
-                 '("a" (:bg :reset) (:fg 1) (:reverse nil) "b")))
+                 '("a" (:bg :reset) (:fg 1) "b")))
   (should (equal (slothbar-color-parse-string "a^f1b")
                  '("a" (:font 1) "b")))
   (should (equal (slothbar-color-parse-string "a^1b^0c")
-                 '("a" (:bg :reset) (:fg 1) (:reverse nil)
-                   "b" (:bg :reset) (:fg 0) (:reverse nil) "c"))))
+                 '("a" (:bg :reset) (:fg 1)
+                   "b" (:bg :reset) (:fg 0) "c")))
+  (should (equal (slothbar-color-parse-string "^R^12a^rb")
+                 '((:reverse t) (:bg 2) (:fg 1) "a" (:reverse nil) "b")))
+  (should (equal (slothbar-color-parse-string "a^1~b")
+                 '("a" (:push) (:bg :reset) (:fg 1) "b")))
+  (should (equal (slothbar-color-parse-string "^n")
+                 '((:bg :reset) (:fg :reset) (:reverse nil)))))
 
 (ert-deftest slothbar-unit-color-parse-balanced-forms ()
   "Parenthesized color forms may contain nested data."
@@ -2804,6 +2810,177 @@
     (should (equal (slothbar-draw-op-color (nth 0 ops))
                    (slothbar-color-brighten normal)))
     (should (equal (slothbar-draw-op-color (nth 1 ops)) normal))))
+
+(ert-deftest slothbar-unit-text-draw-ops-style-geometry ()
+  "Draw ops carry resolved style, run geometry, and decorations."
+  (let* ((a (slothbar-unit--glyph ?a 0))
+         (b (slothbar-unit--glyph ?b 6))
+         (fg (slothbar-color-from-name "#112233"))
+         (bg (slothbar-color-from-name "#445566"))
+         (style (slothbar-text-style-create
+                 :foreground fg :background bg
+                 :family "Test Family" :weight 'bold :slant 'italic
+                 :height 1.2
+                 :underline t
+                 :overline "#ff0000"
+                 :strike-through '(:color "#00ff00" :style wave
+                                         :position 1)))
+         (palette (vector style nil nil nil nil nil nil nil nil nil))
+         (op (car (slothbar-text-draw-ops (list '(:fg 0) a b) palette)))
+         (geometry (slothbar-draw-op-geometry op))
+         (decorations (slothbar-draw-op-decorations op)))
+    (should (slothbar-text-style-p (slothbar-draw-op-style op)))
+    (should (equal fg (slothbar-draw-op-color op)))
+    (should (equal bg (slothbar-draw-op-background op)))
+    (should (equal "Test Family" (slothbar-text-style-family
+                                  (slothbar-draw-op-style op))))
+    (should (eq 'bold (slothbar-text-style-weight
+                       (slothbar-draw-op-style op))))
+    (should (eq 'italic (slothbar-text-style-slant
+                         (slothbar-draw-op-style op))))
+    (should (= 1.2 (slothbar-text-style-height
+                    (slothbar-draw-op-style op))))
+    (should (= 0 (slothbar-draw-rect-x geometry)))
+    (should (= 0 (slothbar-draw-rect-y geometry)))
+    (should (= 11 (slothbar-draw-rect-width geometry)))
+    (should (= 10 (slothbar-draw-rect-height geometry)))
+    (should (equal (mapcar #'slothbar-draw-decoration-kind decorations)
+                   '(underline overline strike-through)))
+    (let ((underline (nth 0 decorations))
+          (overline (nth 1 decorations))
+          (strike (nth 2 decorations)))
+      (should (equal fg (slothbar-draw-decoration-color underline)))
+      (should (equal (slothbar-color-from-name "#ff0000")
+                     (slothbar-draw-decoration-color overline)))
+      (should (equal (slothbar-color-from-name "#00ff00")
+                     (slothbar-draw-decoration-color strike)))
+      (should (eq 'wave (slothbar-draw-decoration-style strike)))
+      (should (= 1 (slothbar-draw-decoration-position strike)))
+      (should (= 9 (slothbar-draw-rect-y
+                    (slothbar-draw-decoration-rect underline))))
+      (should (= 0 (slothbar-draw-rect-y
+                    (slothbar-draw-decoration-rect overline))))
+      (should (= 4 (slothbar-draw-rect-y
+                    (slothbar-draw-decoration-rect strike))))
+      (dolist (decoration decorations)
+        (let ((rect (slothbar-draw-decoration-rect decoration)))
+          (should (= 0 (slothbar-draw-rect-x rect)))
+          (should (= 11 (slothbar-draw-rect-width rect)))
+          (should (= 1 (slothbar-draw-rect-height rect))))))))
+
+(ert-deftest slothbar-unit-text-draw-ops-bg-reset-reverse ()
+  "Background codes, resets, reverse video, and push/pop update draw ops."
+  (let* ((a (slothbar-unit--glyph ?a 0))
+         (b (slothbar-unit--glyph ?b 6))
+         (c (slothbar-unit--glyph ?c 12))
+         (d (slothbar-unit--glyph ?d 18))
+         (fg0 (slothbar-color-from-name "#101010"))
+         (fg1 (slothbar-color-from-name "#202020"))
+         (style-bg (slothbar-color-from-name "#303030"))
+         (bg-color (slothbar-color-from-name "#abcdef"))
+         (base-bg (slothbar-color-from-name "#000000"))
+         (palette (vector (slothbar-text-style-create :foreground fg0)
+                          (slothbar-text-style-create
+                           :foreground fg1 :background style-bg)))
+         (bg-palette (vector
+                      (slothbar-text-style-create)
+                      (slothbar-text-style-create :background bg-color)))
+         (ops (slothbar-text-draw-ops
+               (list a '(:push) '(:bg 1) '(:fg 1) b '(:pop)
+                     '(:bg :reset) '(:fg 0) c '(:fg :reset) d)
+               palette bg-palette base-bg)))
+    (should (= 4 (length ops)))
+    (should (equal fg0 (slothbar-draw-op-color (nth 0 ops))))
+    (should-not (slothbar-draw-op-background (nth 0 ops)))
+    ;; Explicit ^bg overrides the foreground face background.
+    (should (equal fg1 (slothbar-draw-op-color (nth 1 ops))))
+    (should (equal bg-color (slothbar-draw-op-background (nth 1 ops))))
+    ;; :pop restores foreground and clears the explicit background.
+    (should (equal fg0 (slothbar-draw-op-color (nth 2 ops))))
+    (should-not (slothbar-draw-op-background (nth 2 ops)))
+    (should (equal fg0 (slothbar-draw-op-color (nth 3 ops))))
+    ;; Reverse video swaps effective glyph and fill colors.
+    (let* ((style0 (slothbar-text-style-create
+                    :foreground fg0 :inverse-video t))
+           (palette (vector style0 nil nil nil nil nil nil nil nil nil))
+           (ops (slothbar-text-draw-ops
+                 (list a '(:reverse nil) b '(:reverse t) c)
+                 palette bg-palette base-bg)))
+      (should (slothbar-draw-op-inverse-video (nth 0 ops)))
+      (should (equal base-bg (slothbar-draw-op-color (nth 0 ops))))
+      (should (equal fg0 (slothbar-draw-op-background (nth 0 ops))))
+      (should-not (slothbar-draw-op-inverse-video (nth 1 ops)))
+      (should (equal fg0 (slothbar-draw-op-color (nth 1 ops))))
+      (should-not (slothbar-draw-op-background (nth 1 ops)))
+      (should (slothbar-draw-op-inverse-video (nth 2 ops)))
+      (should (equal base-bg (slothbar-draw-op-color (nth 2 ops))))
+      (should (equal fg0 (slothbar-draw-op-background (nth 2 ops)))))
+    ;; Face inverse-video applies only until an explicit ^r turns it off.
+    (let* ((style (slothbar-text-style-create
+                   :foreground fg0 :inverse-video t))
+           (palette (vector style nil nil nil nil nil nil nil nil nil))
+           (ops (slothbar-text-draw-ops
+                 (list a '(:reverse nil) b) palette bg-palette base-bg)))
+      (should (slothbar-draw-op-inverse-video (nth 0 ops)))
+      (should (equal base-bg (slothbar-draw-op-color (nth 0 ops))))
+      (should-not (slothbar-draw-op-inverse-video (nth 1 ops)))
+      (should (equal fg0 (slothbar-draw-op-color (nth 1 ops)))))))
+
+(ert-deftest slothbar-unit-bg-style-palette-cache ()
+  "Background style palettes resolve, cache, and invalidate per bar/module."
+  (should (equal (slothbar-color-from-name "#654321")
+                 (slothbar-text-style-background
+                  (slothbar-color-resolve-bg-style
+                   'slothbar-unit-style-parent-face))))
+  (should (equal (slothbar-color-from-name "#abcdef")
+                 (slothbar-text-style-background
+                  (slothbar-color-resolve-bg-style "#abcdef"))))
+  (let* ((slothbar-color-map-bg-faces
+          (vector 'slothbar-unit-style-parent-face
+                  (slothbar-color-from-name "#abcdef")))
+         (palette (slothbar-color-bg-style-palette)))
+    (should (equal (slothbar-color-from-name "#654321")
+                   (slothbar-text-style-background (aref palette 0))))
+    (should (equal (slothbar-color-from-name "#abcdef")
+                   (slothbar-text-style-background (aref palette 1))))
+    (should-not (slothbar-text-style-background (aref palette 2))))
+  (let* ((bar (slothbar-create
+               :config (list :face-remapping
+                             '((slothbar-bg-highlight
+                                . slothbar-unit-style-parent-face)
+                               (slothbar-bg-region
+                                . slothbar-unit-style-parent-face)))))
+         (module (slothbar-module-create
+                  :name "bg-styles" :width 10
+                  :face-remapping
+                  '((slothbar-bg-highlight
+                     . slothbar-unit-color-parent-face)))))
+    (setf (slothbar-module-bar module) bar
+          (slothbar-module-list bar) (list module))
+    (let ((bar-bgs (slothbar-bar-bg-style-palette bar))
+          (module-bgs (slothbar-module-bg-style-palette module)))
+      (should (eq bar-bgs (slothbar-bar-bg-style-palette bar)))
+      (should (eq bar-bgs (slothbar-bg-style-palette-cache bar)))
+      (should (eq module-bgs (slothbar-module-bg-style-palette module)))
+      (should (eq module-bgs
+                  (slothbar-module-bg-style-palette-cache module)))
+      (should (equal (slothbar-color-from-name "#654321")
+                     (slothbar-text-style-background (aref bar-bgs 3))))
+      (should (equal (slothbar-color-from-name "#445566")
+                     (slothbar-text-style-background
+                      (aref module-bgs 3))))
+      (should (equal (slothbar-color-from-name "#654321")
+                     (slothbar-text-style-background
+                      (aref module-bgs 4))))
+      (slothbar--invalidate-bar-palette bar)
+      (should-not (slothbar-bg-style-palette-cache bar))
+      (should-not (slothbar-module-bg-style-palette-cache module))
+      (setf (slothbar-module-face-remapping module)
+            '((slothbar-bg-highlight
+               . slothbar-unit-style-parent-face)))
+      (should (equal (slothbar-color-from-name "#654321")
+                     (slothbar-text-style-background
+                      (aref (slothbar-module-bg-style-palette module) 3)))))))
 
 (ert-deftest slothbar-unit-workspaces-hover-markers ()
   "Only the hovered workspace label gets a bright range."

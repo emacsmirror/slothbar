@@ -34,6 +34,20 @@ internal and configuration APIs may still change between releases.
 - Add cached style palettes per bar and module via
   `slothbar-bar-style-palette` and `slothbar-module-style-palette`, plus
   base face style resolution helpers, sharing palette cache invalidation.
+- Add `slothbar-color-map-bg-faces` with default background faces
+  (`slothbar-bg`, `slothbar-bg-cursor`, `slothbar-bg-ffap`,
+  `slothbar-bg-highlight`, `slothbar-bg-region`, `slothbar-bg-blueish`,
+  `slothbar-bg-amaranthish`, `slothbar-bg-pinkish`, `slothbar-bg-orangeish`,
+  and `slothbar-bg-tooltip`), and cached background style palettes per bar and
+  module.
+- Extend `slothbar-text-draw-ops` with resolved styles, run geometry, and
+  decoration geometry, and handle `:bg`, `:reset`, `:reverse`, and `:push`/
+  `:pop` state for foreground, background, brightness, and inverse video.
+  `^R` now persists across foreground color changes until `^r` or `^n`, and
+  a trailing `~` on a single foreground code no longer parses as background 0.
+- Add unit coverage for draw-op style, geometry, background, reset, reverse,
+  and push/pop state, plus background palette resolution, caching, and
+  invalidation.
 
 *** Tests
 
