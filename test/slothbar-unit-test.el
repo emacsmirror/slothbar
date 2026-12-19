@@ -1262,7 +1262,7 @@
     (should (equal presented '("a")))))
 
 (ert-deftest slothbar-unit-theme-change-updates-every-bar ()
-  "Theme changes update module colors in every bar."
+  "Theme changes invalidate palettes and refresh every bar."
   (let* ((backend (make-slothbar-unit-backend :kind 'test))
          (m-a (slothbar-module-create :name "a"))
          (m-b (slothbar-module-create :name "b"))
@@ -1272,13 +1272,17 @@
                                  :module-list (list m-b)))
          (slothbar--bars (list bar-a bar-b))
          (slothbar--enabled t)
-         (refreshed nil))
+         (refreshed nil)
+         (stored-bg (slothbar-module-rgb-background-color
+                     (slothbar-module-colors m-a))))
     (setf (slothbar-placements bar-a) :a
-          (slothbar-placements bar-b) :b)
+          (slothbar-placements bar-b) :b
+          (slothbar-palette-cache bar-a) :cache
+          (slothbar-palette-cache bar-b) :cache
+          (slothbar-module-palette-cache m-a) :cache
+          (slothbar-module-palette-cache m-b) :cache)
     (cl-letf (((symbol-function 'slothbar--background-color)
                (lambda () 'background))
-              ((symbol-function 'slothbar--foreground-color)
-               (lambda () 'foreground))
               ((symbol-function 'run-with-idle-timer)
                (lambda (_seconds _repeat function) (funcall function)))
               ((symbol-function 'slothbar--refresh)
@@ -1287,13 +1291,14 @@
                (lambda (&optional _) nil)))
       (slothbar--on-theme-change nil))
     (dolist (module (list m-a m-b))
-      (should (eq (slothbar-module-rgb-background-color
-                   (slothbar-module-colors module))
-                  'background))
-      (should (eq (slothbar-module-rgb-foreground-color
-                   (slothbar-module-colors module))
-                  'foreground))
-      (should (slothbar-module-needs-refresh? module)))
+      (should (slothbar-module-needs-refresh? module))
+      (should-not (slothbar-module-palette-cache module)))
+    (dolist (bar (list bar-a bar-b))
+      (should-not (slothbar-palette-cache bar)))
+    ;; Theme changes resolve through faces instead of rewriting stored colors.
+    (should (eq stored-bg
+                (slothbar-module-rgb-background-color
+                 (slothbar-module-colors m-a))))
     (should refreshed)
     (should-not (slothbar-placements bar-a))
     (should-not (slothbar-placements bar-b))))
@@ -2398,6 +2403,11 @@
   "Child test face for slothbar color resolution."
   :group 'slothbar)
 
+(defface slothbar-unit-color-alt-face
+  '((t :foreground "#abcdef" :background "#654321"))
+  "Alternative test face for slothbar color resolution."
+  :group 'slothbar)
+
 (ert-deftest slothbar-unit-color-face-resolver ()
   "Face colors resolve through inheritance and explicit color specs."
   (let ((fg (slothbar-color-from-name "#112233"))
@@ -2480,6 +2490,130 @@
       (let ((colors (slothbar-module-rgb-create)))
         (should (eq bg (slothbar-module-rgb-background-color colors)))
         (should (eq fg (slothbar-module-rgb-foreground-color colors)))))))
+
+(ert-deftest slothbar-unit-face-remapping-palette ()
+  "Bar and module face remappings resolve and cache palettes."
+  (let* ((bar (slothbar-create
+               :config '(:face-remapping
+                         ((slothbar-warning . slothbar-unit-color-alt-face)
+                          (slothbar-critical
+                           . slothbar-unit-color-parent-face)))))
+         (module (slothbar-module-create
+                  :name "remapped" :width 10
+                  :face 'slothbar-unit-color-parent-face
+                  :face-remapping
+                  '((slothbar-warning
+                     . slothbar-unit-color-parent-face)
+                    (slothbar-notice
+                     . slothbar-unit-color-alt-face)))))
+    (setf (slothbar-module-bar module) bar
+          (slothbar-module-list bar) (list module))
+    (let ((alt-fg (slothbar-color-from-name "#abcdef"))
+          (parent-fg (slothbar-color-from-name "#112233")))
+      (let ((bar-palette (slothbar-bar-palette bar)))
+        (should (eq bar-palette (slothbar-bar-palette bar)))
+        (should (eq bar-palette (slothbar-palette-cache bar)))
+        (should (equal alt-fg (aref bar-palette 3)))
+        (should (equal parent-fg (aref bar-palette 4))))
+      (let ((module-palette (slothbar-module-palette module)))
+        (should (eq module-palette (slothbar-module-palette module)))
+        (should (eq module-palette
+                    (slothbar-module-palette-cache module)))
+        ;; Module remapping overrides the bar; bar remapping applies otherwise.
+        (should (equal parent-fg (aref module-palette 3)))
+        (should (equal alt-fg (aref module-palette 1)))
+        (should (equal parent-fg (aref module-palette 4))))
+      (slothbar--invalidate-bar-palette bar)
+      (should-not (slothbar-palette-cache bar))
+      (should-not (slothbar-module-palette-cache module))
+      ;; Changing a module remapping invalidates its cached palette by key.
+      (setf (slothbar-module-face-remapping module)
+            '((slothbar-warning . slothbar-unit-color-alt-face)))
+      (should (equal alt-fg (aref (slothbar-module-palette module) 3))))))
+
+(ert-deftest slothbar-unit-bar-face-config ()
+  "Bar :face and :face-remapping config update slots and palette."
+  (let* ((backend (make-slothbar-unit-backend :kind 'test))
+         (geometry '((x-offset . 0) (y-offset . 0)
+                     (width . 400) (height . 200)))
+         (config (list :id "face-bar"
+                       :face 'slothbar-unit-color-parent-face
+                       :face-remapping
+                       '((slothbar-critical
+                          . slothbar-unit-color-alt-face))))
+         (bar (slothbar--make-bar backend config 0 geometry "A")))
+    (should (eq 'slothbar-unit-color-parent-face (slothbar-face bar)))
+    (should (equal '((slothbar-critical
+                      . slothbar-unit-color-alt-face))
+                   (slothbar-face-remapping bar)))
+    (let ((palette (slothbar-bar-palette bar)))
+      (should (equal (slothbar-color-from-name "#abcdef")
+                     (aref palette 4))))
+    (cl-letf (((symbol-function 'slothbar--find-display-geometry)
+               (lambda (_display) geometry)))
+      (should (slothbar--update-bar
+               backend bar
+               (list :config
+                     (list :id "face-bar"
+                           :face 'slothbar-unit-color-alt-face
+                           :face-remapping
+                           '((slothbar-warning
+                              . slothbar-unit-color-parent-face)))
+                     :index 0 :output "A"))))
+    (should (eq 'slothbar-unit-color-alt-face (slothbar-face bar)))
+    (should (equal '((slothbar-warning . slothbar-unit-color-parent-face))
+                   (slothbar-face-remapping bar)))
+    (should (equal (slothbar-color-from-name "#112233")
+                   (aref (slothbar-bar-palette bar) 3)))))
+
+(ert-deftest slothbar-unit-module-face-color-resolution ()
+  "Module background and foreground resolve module and bar faces."
+  (let* ((bar (slothbar-create
+               :config '(:face-remapping
+                         ((slothbar-module
+                           . slothbar-unit-color-parent-face)))))
+         (default-module (slothbar-module-create :name "default" :width 10))
+         (explicit-module (slothbar-module-create
+                           :name "explicit" :width 10
+                           :face 'slothbar-unit-color-alt-face)))
+    (setf (slothbar-module-bar default-module) bar
+          (slothbar-module-bar explicit-module) bar)
+    (should (equal (slothbar-color-from-name "#445566")
+                   (slothbar--module-background-color-for
+                    default-module bar)))
+    (should (equal (slothbar-color-from-name "#112233")
+                   (slothbar--module-foreground-color-for default-module)))
+    (should (equal (slothbar-color-from-name "#654321")
+                   (slothbar--module-background-color-for
+                    explicit-module bar)))
+    (should (equal (slothbar-color-from-name "#abcdef")
+                   (slothbar--module-foreground-color-for explicit-module)))))
+
+(ert-deftest slothbar-unit-face-palette-theme-invalidation ()
+  "Theme changes clear cached bar and module palettes."
+  (let* ((bar (slothbar-create :config '(:id "theme-cache")))
+         (module (slothbar-module-create :name "cache" :width 10))
+         (slothbar--bars (list bar))
+         (slothbar--bar bar))
+    (setf (slothbar-module-bar module) bar
+          (slothbar-module-list bar) (list module))
+    (slothbar-bar-palette bar)
+    (slothbar-module-palette module)
+    (should (slothbar-palette-cache bar))
+    (should (slothbar-module-palette-cache module))
+    (slothbar--on-theme-change nil)
+    (should-not (slothbar-palette-cache bar))
+    (should-not (slothbar-module-palette-cache module))))
+
+(ert-deftest slothbar-unit-text-draw-ops-palette ()
+  "Text draw ops can use a module-specific palette vector."
+  (let* ((a (slothbar-unit--glyph ?a 0))
+         (color (slothbar-color-from-name "#abcdef"))
+         (palette (make-vector 10 nil)))
+    (aset palette 1 color)
+    (let ((ops (slothbar-text-draw-ops (list '(:fg 1) a) palette)))
+      (should (= 1 (length ops)))
+      (should (equal color (slothbar-draw-op-color (car ops)))))))
 
 (ert-deftest slothbar-unit-text-draw-ops-bright ()
   "The ^B state brightens only its glyph run."

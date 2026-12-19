@@ -199,6 +199,11 @@ place; bars without one are matched by config index and output.
 the bar inherits `slothbar-modules`; an explicit `:modules nil` creates
 an empty bar.  `:height`, `:width`, `:offset-x`, `:offset-y`, and
 `:bottom` override the corresponding global settings for that bar.
+`:face` supplies the bar's base face (default `slothbar-bar`), and
+`:face-remapping` is an optional face-remapping alist applied to the
+palette for every module on that bar.  Individual modules accept the
+same `:face` and `:face-remapping` slots.  A module remapping overrides a
+bar remapping for the same face.
 
 The XEmbed tray is single-instance.  If it is included in more than one
 bar, the first configured bar keeps it and later instances are skipped.
@@ -560,7 +565,13 @@ Slothbar consists of the following primary components:
     ~slothbar-orangeish~. These faces inherit standard Emacs faces such as
     ~default~, ~shadow~, ~warning~, ~error~, and ~font-lock-*~ so themes style
     the bar automatically. Legacy ~slothbar-color-*~ values remain fallbacks
-    when face attributes are unspecified. The optional ~ suffix (not in
+    when face attributes are unspecified. A bar's ~:face~ sets its base face
+    (default ~slothbar-bar~) and a module's ~:face~ sets its base face
+    (default ~slothbar-module~). A bar's or module's ~:face-remapping~ is an
+    alist of ~(FACE . REPLACEMENT)~ entries scoped to that bar or module.
+    Replacements use the same face, color string, color plist, or ~:face~
+    spec forms as ~slothbar-color-resolve~, and module entries take precedence
+    over bar entries. The optional ~ suffix (not in
     stumpwm) indicates to apply the color locally, meaning only to non color
     commands preceding the next color command if any. This is implemented as
     an implicit :push :pop around applicable segments.

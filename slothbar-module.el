@@ -86,6 +86,10 @@ Each entry is (X Y WIDTH HEIGHT DATA), with DATA as unibyte RGBA bytes.")
   (lpad 14 :type 'fixed)
   (rpad 14 :type 'fixed)
   (colors (slothbar-module-rgb-create) :type 'slothbar-module-rgb)
+  (face 'slothbar-module)
+  (face-remapping nil)
+  palette-cache
+  palette-key
   (icon nil :type '(or character alist)
         :documentation "Either a single character or an alist as expected by
 `slothbar-color-choose-icon'.")

@@ -744,7 +744,8 @@ previous pixels instead of accumulating alpha."
                  (height (slothbar-backend-xcb--bar-height bar))
                  (background-pixel
                   (slothbar-render-color->pixel
-                   (slothbar-module-rgb-background-color colors))))
+                   (or (slothbar--module-background-color-for module bar)
+                       (slothbar-module-rgb-background-color colors)))))
       (if argb
           (slothbar-render-create-argb-pixmap connection pixmap width height)
         (slothbar-render-create-pixmap connection pixmap width height))
@@ -859,7 +860,8 @@ This is done in the xcb BACKEND."
          (colors (slothbar-module-colors module))
          (background-pixel
           (slothbar-render-color->pixel
-           (slothbar-module-rgb-background-color colors)))
+           (or (slothbar--module-background-color-for module bar)
+               (slothbar-module-rgb-background-color colors))))
          (gc (slothbar-backend-xcb--module-surface-gc surface)))
     (unless (and (= width
                     (or (slothbar-backend-xcb--module-surface-width surface)
@@ -941,7 +943,8 @@ This is done in the xcb BACKEND."
              (picture (slothbar-backend-xcb--module-surface-picture surface))
              (pens (slothbar-backend-xcb--module-surface-pens surface)))
         (dolist (op (slothbar-text-draw-ops
-                     (slothbar-module-text-layout module)))
+                     (slothbar-module-text-layout module)
+                     (slothbar-module-palette module)))
           (let* ((color (slothbar-draw-op-color op))
                  (key (and color
                            (list (slothbar-color-rgb-red color)

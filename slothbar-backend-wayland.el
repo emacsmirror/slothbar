@@ -1549,7 +1549,9 @@ See `slothbar-wayland-hide-style' for how the surface is taken off screen."
   "Compute MODULE's draw operations for BACKEND."
   (when-let* ((surface (slothbar-backend-wayland--module-surface module)))
     (puthash module
-             (slothbar-text-draw-ops (slothbar-module-text-layout module))
+             (slothbar-text-draw-ops
+              (slothbar-module-text-layout module)
+              (slothbar-module-palette module))
              (slothbar-backend-wayland-surface-module-ops surface))))
 
 (cl-defmethod slothbar-backend-reset-module-cache

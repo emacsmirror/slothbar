@@ -20,11 +20,18 @@ internal and configuration APIs may still change between releases.
   face, color-string, color-plist, and fallback specs.
 - Resolve bar and module background/foreground defaults through
   `slothbar-bar` and `slothbar-module` faces.
+- Add `face` and `face-remapping` slots to modules and `:face` and
+  `:face-remapping` keys to `slothbar-bars` entries.
+- Apply bar and module face remappings to `^0`–`^9` palette resolution and
+  cache resolved palettes per bar and module, invalidating on theme and
+  configuration changes.
 
 *** Tests
 
 - Add unit coverage for face inheritance resolution, palette fallback,
-  bar/module face lookup, and module color defaults.
+  bar/module face lookup, module color defaults, face remapping and palette
+  caching, bar face configuration updates, module face color resolution,
+  theme-change palette invalidation, and palette-aware text draw ops.
 
 * 0.34.2 - 2026-12-18
 

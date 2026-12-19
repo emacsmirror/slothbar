@@ -131,6 +131,10 @@
 
 (defvar slothbar--enabled nil "Non-nil if slothbar is enabled.")
 
+(defvar slothbar--palette-generation 0
+  "Generation counter for cached bar and module palettes.
+Incremented when theme-derived face colors may have changed.")
+
 (cl-defstruct
     (slothbar
      (:constructor slothbar-create)
@@ -138,6 +142,10 @@
   "A rendered status bar instance."
   id
   config
+  face
+  face-remapping
+  palette-cache
+  palette-key
   display-backend
   output
   surface
@@ -361,6 +369,99 @@ enabled or disabled."
   "Return t if slothbar is enabled."
   slothbar--enabled)
 
+(defun slothbar--bar-face (bar)
+  "Return BAR's base face symbol or spec."
+  (or (and bar (slothbar-face bar))
+      (and bar (plist-get (slothbar-config bar) :face))
+      'slothbar-bar))
+
+(defun slothbar--bar-face-remapping (bar)
+  "Return BAR's face remapping alist, or nil."
+  (or (and bar (slothbar-face-remapping bar))
+      (and bar (plist-get (slothbar-config bar) :face-remapping))))
+
+(defun slothbar--module-face (module)
+  "Return MODULE's base face symbol or spec."
+  (or (and module (slothbar-module-face module)) 'slothbar-module))
+
+(defun slothbar--module-face-remapping (module)
+  "Return MODULE's face remapping alist, or nil."
+  (and module (slothbar-module-face-remapping module)))
+
+(defun slothbar--effective-face-remapping (bar module)
+  "Return the face remapping alist for BAR and optional MODULE.
+MODULE entries take precedence over BAR entries."
+  (append (and module (slothbar--module-face-remapping module))
+          (and bar (slothbar--bar-face-remapping bar))))
+
+(defun slothbar--bar-face-attribute (bar attribute &optional frame)
+  "Resolve BAR's base face ATTRIBUTE to a color.
+FRAME optionally selects the face context."
+  (slothbar-color-face-attribute
+   (slothbar--bar-face bar) attribute frame
+   (slothbar--bar-face-remapping bar)))
+
+(defun slothbar--module-face-attribute (module attribute &optional frame)
+  "Resolve MODULE's base face ATTRIBUTE to a color.
+FRAME optionally selects the face context."
+  (let* ((bar (slothbar-module--bar module))
+         (remapping (slothbar--effective-face-remapping bar module)))
+    (slothbar-color-face-attribute
+     (slothbar--module-face module) attribute frame remapping)))
+
+(defun slothbar-bar-palette (bar)
+  "Return BAR's cached resolved palette vector.
+BAR's face remapping is applied to `slothbar-color-map-faces' and the
+result is cached on BAR."
+  (if (null bar)
+      (slothbar-color-palette nil)
+    (let* ((remapping (slothbar--bar-face-remapping bar))
+           (key (list slothbar--palette-generation
+                      slothbar-color-map-faces
+                      (slothbar--bar-face bar)
+                      remapping)))
+      (if (and (slothbar-palette-cache bar)
+               (equal key (slothbar-palette-key bar)))
+          (slothbar-palette-cache bar)
+        (let ((palette (slothbar-color-palette remapping)))
+          (setf (slothbar-palette-cache bar) palette
+                (slothbar-palette-key bar) key)
+          palette)))))
+
+(defun slothbar-module-palette (module)
+  "Return MODULE's cached resolved palette vector.
+BAR and MODULE face remappings are applied to `slothbar-color-map-faces'
+and the result is cached on MODULE."
+  (let* ((bar (slothbar-module--bar module))
+         (remapping (slothbar--effective-face-remapping bar module))
+         (key (list slothbar--palette-generation
+                    slothbar-color-map-faces
+                    (slothbar--module-face module)
+                    (slothbar--module-face-remapping module)
+                    (and bar (slothbar--bar-face bar))
+                    (and bar (slothbar--bar-face-remapping bar)))))
+    (if (and (slothbar-module-palette-cache module)
+             (equal key (slothbar-module-palette-key module)))
+        (slothbar-module-palette-cache module)
+      (let ((palette (slothbar-color-palette remapping)))
+        (setf (slothbar-module-palette-cache module) palette
+              (slothbar-module-palette-key module) key)
+        palette))))
+
+(defun slothbar--invalidate-module-palette (module)
+  "Clear MODULE's cached resolved palette."
+  (when (slothbar-module-p module)
+    (setf (slothbar-module-palette-cache module) nil
+          (slothbar-module-palette-key module) nil)))
+
+(defun slothbar--invalidate-bar-palette (bar)
+  "Clear BAR's and its modules' cached resolved palettes."
+  (when (slothbar-p bar)
+    (setf (slothbar-palette-cache bar) nil
+          (slothbar-palette-key bar) nil)
+    (dolist (module (or (slothbar-module-list bar) slothbar--modules))
+      (slothbar--invalidate-module-palette module))))
+
 (defun slothbar--background-color (&optional frame)
   "Return the current background color as a `slothbar-color-rgb'.
 Resolve the `slothbar-bar' face background on FRAME first, falling back
@@ -414,22 +515,33 @@ Return nil when COLOR is nil."
                       (slothbar--clamp-opacity opacity))))))
 
 (defun slothbar--background-color-for (bar &optional module)
-  "Return the current background color with BAR's opacity applied.
-MODULE is passed through to `slothbar--effective-background-opacity'."
-  (slothbar--apply-background-opacity
-   (slothbar--background-color)
-   (slothbar--effective-background-opacity bar module)))
+  "Return BAR's background color with BAR's opacity applied.
+Resolve BAR's base face and face remapping background first.  MODULE is
+passed through to `slothbar--effective-background-opacity'."
+  (let ((color (or (and bar
+                        (slothbar--bar-face-attribute bar :background))
+                   (slothbar--background-color))))
+    (slothbar--apply-background-opacity
+     color (slothbar--effective-background-opacity bar module))))
 
 (defun slothbar--module-background-color-for (module &optional bar)
   "Return MODULE's background color with effective background opacity.
-BAR defaults to MODULE's owning bar.  MODULE's stored color is left
-unmodified so module-level opacity settings can be resolved separately."
+BAR defaults to MODULE's owning bar.  MODULE's base face and face
+remapping are resolved before legacy stored colors."
   (let* ((bar (or bar (slothbar-module--bar module)))
          (colors (slothbar-module-colors module))
-         (color (or (slothbar-module-rgb-background-color colors)
+         (color (or (slothbar--module-face-attribute module :background)
+                    (slothbar-module-rgb-background-color colors)
                     (slothbar--background-color))))
     (slothbar--apply-background-opacity
      color (slothbar--effective-background-opacity bar module))))
+
+(defun slothbar--module-foreground-color-for (module)
+  "Return MODULE's resolved foreground color."
+  (let ((colors (slothbar-module-colors module)))
+    (or (slothbar--module-face-attribute module :foreground)
+        (slothbar-module-rgb-foreground-color colors)
+        (slothbar--foreground-color))))
 
 (defun slothbar--invalidate-bar-background (bar)
   "Mark BAR so its next redraw repaints backgrounds and modules.
@@ -437,6 +549,7 @@ Clearing BAR's placements forces a full-frame present.  Marking its
 modules for refresh makes them redraw with the current background
 opacity and color."
   (when (slothbar-p bar)
+    (slothbar--invalidate-bar-palette bar)
     (setf (slothbar-placements bar) nil)
     (dolist (module (or (slothbar-module-list bar) slothbar--modules))
       (when (slothbar-module-p module)
@@ -542,24 +655,20 @@ If UNMAP? is non-nil, first unmap the window."
   "A function to run when the Emacs theme changes.
 
 Remap colors in every bar and refresh the display."
-  (setq slothbar-color-map-fg (slothbar-color--gen-color-map))
+  (setq slothbar-color-map-fg (slothbar-color--gen-color-map)
+        slothbar--palette-generation
+        (1+ slothbar--palette-generation))
+  (let ((bars (or slothbar--bars
+                  (and slothbar--bar (list slothbar--bar)))))
+    (dolist (bar bars)
+      (when bar
+        (slothbar--invalidate-bar-palette bar)
+        (dolist (module (or (slothbar-module-list bar)
+                            slothbar--modules))
+          (when (slothbar-module-p module)
+            (setf (slothbar-module-needs-refresh? module) t)))
+        (slothbar--invalidate-bar-background bar))))
   (when (slothbar-enabled-p)
-    (let ((background (slothbar--background-color))
-          (foreground (slothbar--foreground-color))
-          (bars (or slothbar--bars (list slothbar--bar))))
-      (dolist (bar bars)
-        (when bar
-          (let ((modules (or (slothbar-module-list bar)
-                             slothbar--modules)))
-            (dolist (m modules)
-              (when (slothbar-module-p m)
-                (let ((colors (slothbar-module-colors m)))
-                  (setf (slothbar-module-rgb-background-color colors)
-                        background
-                        (slothbar-module-rgb-foreground-color colors)
-                        foreground
-                        (slothbar-module-needs-refresh? m) t))))
-            (slothbar--invalidate-bar-background bar)))))
     (run-with-idle-timer
      0 nil
      (lambda ()
@@ -986,6 +1095,8 @@ bar-group layout."
     (slothbar-create
      :id (list (or (plist-get config :id) index) output)
      :config config
+     :face (plist-get config :face)
+     :face-remapping (plist-get config :face-remapping)
      :display-backend backend
      :output output
      :pixel-width width
@@ -1154,12 +1265,15 @@ changes.  Recreate only the BACKEND surface/modules that actually changed."
                       modules-changed
                       (not (equal old-config config)))))
     (when changed
+      (slothbar--invalidate-bar-palette bar)
       (when (or surface-changed modules-changed)
         (dolist (m (slothbar-module-list bar))
           (when (slothbar-module-p m)
             (slothbar-module-exit m)))
         (setf (slothbar-module-list bar) nil))
       (setf (slothbar-config bar) config
+            (slothbar-face bar) (plist-get config :face)
+            (slothbar-face-remapping bar) (plist-get config :face-remapping)
             (slothbar-id bar) (list (or (plist-get config :id) index) output)
             (slothbar-pixel-height bar) height
             (slothbar-pixel-width bar) width

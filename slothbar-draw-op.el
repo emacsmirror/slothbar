@@ -60,19 +60,20 @@
   (glyph-positions nil :type 'list)
   (color nil :type 'slothbar-color-rgb))
 
-(defun slothbar-text-draw-ops (text-layout)
+(defun slothbar-text-draw-ops (text-layout &optional palette)
   "Return a list of `slothbar-draw-op' for TEXT-LAYOUT.
 
 TEXT-LAYOUT is a module's text layout: a list of
 `fontsloth-layout-glyph-position' objects interspersed with the color
-commands :push, :pop, and :fg.  Empty runs are omitted."
+commands :push, :pop, and :fg.  PALETTE is an optional resolved color
+vector overriding `slothbar-color-map-fg'.  Empty runs are omitted."
   (let ((ops nil)
         (next nil)
         (fgidx 0)
         (bright nil)
         (fg-stack nil))
     (cl-labels ((current-color ()
-                  (let ((color (slothbar-color-find fgidx t)))
+                  (let ((color (slothbar-color-find fgidx t nil palette)))
                     (if bright
                         (slothbar-color-brighten color)
                       color)))
