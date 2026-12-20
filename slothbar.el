@@ -135,6 +135,9 @@
   "Generation counter for cached bar and module palettes.
 Incremented when theme-derived face colors may have changed.")
 
+(defvar slothbar--face-refresh-timer nil
+  "Pending idle timer for a face-derived color and layout refresh.")
+
 (cl-defstruct
     (slothbar
      (:constructor slothbar-create)
@@ -768,13 +771,16 @@ If UNMAP? is non-nil, first unmap the window."
       (slothbar-hide))
     (slothbar-show)))
 
-(defun slothbar--on-theme-change (_)
-  "A function to run when the Emacs theme changes.
-
-Remap colors in every bar and refresh the display."
+(defun slothbar--refresh-face-state ()
+  "Invalidate face-derived caches and refresh the display.
+Clear cached style font chains, recompute `slothbar-color-map-fg', advance
+`slothbar--palette-generation', invalidate bar and module palettes and
+backgrounds, redraw active popups, and schedule a bar refresh."
   (setq slothbar-color-map-fg (slothbar-color--gen-color-map)
         slothbar--palette-generation
         (1+ slothbar--palette-generation))
+  (when (fboundp 'slothbar-font--clear-style-chain-cache)
+    (slothbar-font--clear-style-chain-cache))
   (let ((bars (or slothbar--bars
                   (and slothbar--bar (list slothbar--bar)))))
     (dolist (bar bars)
@@ -793,6 +799,35 @@ Remap colors in every bar and refresh the display."
        (slothbar-refresh-modules))))
   (when (fboundp 'slothbar-popup--redraw-active)
     (slothbar-popup--redraw-active)))
+
+(defun slothbar--run-face-refresh ()
+  "Run a scheduled face-derived refresh."
+  (setq slothbar--face-refresh-timer nil)
+  (slothbar--refresh-face-state))
+
+(defun slothbar--schedule-face-refresh ()
+  "Schedule a debounced face-derived refresh.
+Multiple face attribute or palette-face changes in one command coalesce
+into one refresh once Emacs becomes idle."
+  (unless slothbar--face-refresh-timer
+    (setq slothbar--face-refresh-timer
+          (run-with-idle-timer 0 nil #'slothbar--run-face-refresh))))
+
+(defun slothbar--on-theme-change (_)
+  "A function to run when the Emacs theme changes.
+
+Remap colors in every bar and refresh the display."
+  (slothbar--refresh-face-state))
+
+(defun slothbar--on-face-attribute-change (&rest _)
+  "Schedule a face refresh after `set-face-attribute' changes a face."
+  (slothbar--schedule-face-refresh))
+
+(defun slothbar--watch-face-map (_symbol _newval operation where)
+  "Schedule a face refresh when palette face mappings change.
+Only direct sets (OPERATION `set' and nil WHERE) trigger a refresh."
+  (when (and (eq operation 'set) (null where))
+    (slothbar--schedule-face-refresh)))
 
 (defvar slothbar--reported-module-failures (make-hash-table :test 'eq)
   "Modules whose failures have already been reported in this run.")
@@ -1656,6 +1691,9 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
   (when slothbar--output-change-timer
     (cancel-timer slothbar--output-change-timer)
     (setq slothbar--output-change-timer nil))
+  (when slothbar--face-refresh-timer
+    (cancel-timer slothbar--face-refresh-timer)
+    (setq slothbar--face-refresh-timer nil))
   (remove-hook 'slothbar-backend-output-change-hook
                #'slothbar--on-output-change)
   (remove-hook 'slothbar-backend-pointer-button-hook
@@ -1705,6 +1743,14 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
   "Remove hooks and watchers installed by `slothbar-mode'."
   (remove-hook 'enable-theme-functions #'slothbar--on-theme-change)
   (remove-hook 'disable-theme-functions #'slothbar--on-theme-change)
+  (advice-remove 'set-face-attribute #'slothbar--on-face-attribute-change)
+  (remove-variable-watcher 'slothbar-color-map-faces
+                           #'slothbar--watch-face-map)
+  (remove-variable-watcher 'slothbar-color-map-bg-faces
+                           #'slothbar--watch-face-map)
+  (when slothbar--face-refresh-timer
+    (cancel-timer slothbar--face-refresh-timer)
+    (setq slothbar--face-refresh-timer nil))
   (remove-variable-watcher 'slothbar-height #'slothbar-font--watch-px-size)
   (remove-variable-watcher 'slothbar-font-candidates
                            #'slothbar-font--watch-font-candidates)
@@ -1738,6 +1784,11 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
     (add-variable-watcher 'slothbar-height #'slothbar-font--watch-px-size)
     (add-hook 'enable-theme-functions #'slothbar--on-theme-change)
     (add-hook 'disable-theme-functions #'slothbar--on-theme-change)
+    (advice-add 'set-face-attribute :after #'slothbar--on-face-attribute-change)
+    (add-variable-watcher 'slothbar-color-map-faces
+                          #'slothbar--watch-face-map)
+    (add-variable-watcher 'slothbar-color-map-bg-faces
+                          #'slothbar--watch-face-map)
     (setq  slothbar-color-map-fg (slothbar-color--gen-color-map)
            slothbar-font--color-code-map (slothbar-font-map-candidates)
            slothbar-font--fallback-code-map

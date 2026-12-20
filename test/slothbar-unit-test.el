@@ -6208,5 +6208,69 @@ Return a plist with :fill, :row-fills, and :texts."
     (should (equal muted-fg (cdr (assoc footer texts))))
     (should (equal current-fg (cdr (assoc tz-current texts))))))
 
+(ert-deftest slothbar-unit-face-refresh-state ()
+  "Face refreshes clear style chains and invalidate palettes and layouts."
+  (slothbar-font--clear-style-chain-cache)
+  (puthash '(fake-font-style) '("/cached-font")
+           slothbar-font--style-chain-cache)
+  (let* ((bar (slothbar-create :config '(:id "face-refresh")))
+         (module (slothbar-module-create :name "face-refresh-module"))
+         (slothbar--bars (list bar))
+         (slothbar--bar bar)
+         (slothbar--enabled nil))
+    (setf (slothbar-module-bar module) bar
+          (slothbar-module-list bar) (list module)
+          (slothbar-style-palette-cache bar) :cached
+          (slothbar-module-style-palette-cache module) :cached)
+    (slothbar--refresh-face-state)
+    (should (= 0 (hash-table-count slothbar-font--style-chain-cache)))
+    (should-not (slothbar-style-palette-cache bar))
+    (should-not (slothbar-module-style-palette-cache module))
+    (should (slothbar-module-needs-refresh? module))))
+
+(ert-deftest slothbar-unit-face-change-debounce ()
+  "Face attribute changes coalesce into one scheduled idle refresh."
+  (let ((slothbar--face-refresh-timer nil)
+        (callbacks nil)
+        (refreshes 0))
+    (cl-letf (((symbol-function 'run-with-idle-timer)
+               (lambda (_seconds _repeat function)
+                 (push function callbacks)
+                 'fake-timer))
+              ((symbol-function 'slothbar--refresh-face-state)
+               (lambda () (cl-incf refreshes))))
+      (slothbar--on-face-attribute-change
+       'slothbar-bar nil :foreground "#ffffff")
+      (slothbar--on-face-attribute-change
+       'slothbar-bar nil :background "#000000")
+      (should (= 1 (length callbacks)))
+      (should (eq 'fake-timer slothbar--face-refresh-timer))
+      (funcall (car callbacks))
+      (should (= 1 refreshes))
+      (should-not slothbar--face-refresh-timer))))
+
+(ert-deftest slothbar-unit-face-map-watcher ()
+  "Changing palette face mappings schedules a face refresh."
+  (let ((scheduled 0))
+    (cl-letf (((symbol-function 'slothbar--schedule-face-refresh)
+               (lambda () (cl-incf scheduled))))
+      (slothbar--watch-face-map 'slothbar-color-map-faces nil 'set nil)
+      (should (= 1 scheduled))
+      (slothbar--watch-face-map 'slothbar-color-map-faces nil 'let nil)
+      (should (= 1 scheduled))
+      (slothbar--watch-face-map 'slothbar-color-map-bg-faces nil
+                                'set 'somewhere)
+      (should (= 1 scheduled)))))
+
+(ert-deftest slothbar-unit-cleanup-face-refresh-timer ()
+  "Mode cleanup cancels a pending face refresh timer."
+  (let ((slothbar--face-refresh-timer 'fake-timer)
+        (cancelled nil))
+    (cl-letf (((symbol-function 'cancel-timer)
+               (lambda (timer) (setq cancelled timer))))
+      (slothbar--cleanup-mode-hooks))
+    (should (eq 'fake-timer cancelled))
+    (should-not slothbar--face-refresh-timer)))
+
 (provide 'slothbar-unit-test)
 ;;; slothbar-unit-test.el ends here
