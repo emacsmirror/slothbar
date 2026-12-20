@@ -217,6 +217,38 @@ Changing this recomputes the pixel sizes and refreshes the bar."
 
 (defvar slothbar-height)
 
+(defcustom slothbar-line-padding 0
+  "Extra vertical padding in pixels around text row boxes.
+A number applies the same padding above and below each row box.  A cons
+cell (ABOVE . BELOW) supplies asymmetric padding.  Negative values shrink
+the row box.  Padding affects draw-op backgrounds and decorations.  It does
+not change glyph positions or font sizes."
+  :type '(choice (number :tag "Pixels")
+                 (cons (number :tag "Above") (number :tag "Below")))
+  :group 'slothbar)
+
+(defun slothbar-font--line-padding-pixels ()
+  "Return `slothbar-line-padding' as an (ABOVE . BELOW) pixel cons."
+  (let ((value slothbar-line-padding))
+    (cond
+     ((consp value)
+      (cons (if (numberp (car value)) (car value) 0)
+            (if (numberp (cdr value)) (cdr value) 0)))
+     ((numberp value) (cons value value))
+     (t (cons 0 0)))))
+
+(defun slothbar-font--watch-line-padding (_ nval oper where)
+  "Refresh bars when `slothbar-line-padding' changes.
+NVAL is the new value; OPER and WHERE filter for direct sets."
+  (when (and (eq 'set oper) (null where)
+             (not (equal nval slothbar-line-padding)))
+    (when (and (fboundp 'slothbar-refresh-modules)
+               (bound-and-true-p slothbar--enabled))
+      (run-at-time 0 nil
+                   (lambda ()
+                     (setq slothbar--geometry-changed? t)
+                     (slothbar-refresh-modules))))))
+
 (defun slothbar-font--vertical-offset (font px)
   "Return the layout Y offset that centers FONT at PX in the bar.
 PX should be the effective pixel size, including any per-font delta."

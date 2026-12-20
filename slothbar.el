@@ -1709,7 +1709,9 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
   (remove-variable-watcher 'slothbar-font-candidate-fallbacks
                            #'slothbar-font--watch-font-fallbacks)
   (remove-variable-watcher 'slothbar-font--color-code-map
-                           #'slothbar-font--watch-px-size))
+                           #'slothbar-font--watch-px-size)
+  (remove-variable-watcher 'slothbar-line-padding
+                           #'slothbar-font--watch-line-padding))
 
 (defun slothbar--start-safe ()
   "Start slothbar, reporting fatal errors without trapping the mode on."
@@ -1744,6 +1746,8 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
                           #'slothbar-font--watch-font-fallbacks)
     (add-variable-watcher 'slothbar-font--color-code-map
                           #'slothbar-font--watch-px-size)
+    (add-variable-watcher 'slothbar-line-padding
+                          #'slothbar-font--watch-line-padding)
     (slothbar))
   (when (not slothbar-mode)
     (slothbar-exit)

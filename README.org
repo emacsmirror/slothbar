@@ -462,6 +462,11 @@ Fallbacks are used only when the primary font lacks a glyph.  They are not
 promoted when every primary candidate is missing.  Changes refresh running
 bars, and fallback fonts are loaded while building text layouts.
 
+=slothbar-line-padding= adds optional vertical padding around text row boxes
+used by backgrounds and decorations.  A number applies symmetric padding
+above and below.  A cons cell =(ABOVE . BELOW)= applies asymmetric padding.
+Padding does not change glyph positions or font sizes.
+
 ** With Guix
 
 When using guix system/guix package manager to manage Emacs packages,

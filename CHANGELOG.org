@@ -57,8 +57,13 @@ internal and configuration APIs may still change between releases.
 - Use each segment's row box for draw-op run geometry when available, and
   fall back to the glyph ink bounding box when row metrics are unavailable.
   Segment markers split runs so each segment gets its own row geometry.
+- Add `slothbar-line-padding` for configurable vertical padding around text
+  row boxes used by draw-op backgrounds and decorations.  A number applies
+  symmetric padding.  A cons cell applies separate above/below padding.
+  Changing it refreshes live bars.
 - Add unit coverage for segment metadata, per-run segment records, row-box
-  draw-op geometry and ink-box fallback, plus draw-op style, geometry,
+  draw-op geometry and ink-box fallback, line padding values and segment row
+  geometry, line padding live-refresh watching, plus draw-op style, geometry,
   background, reset, reverse, push/pop state, background palette resolution,
   caching, invalidation, backend rectangle fills, and Wayland/XCB background
   and decoration drawing.

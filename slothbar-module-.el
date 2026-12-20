@@ -74,16 +74,21 @@ backend for the pixel resources it needs to draw."
 
 (defun slothbar-module--layout-segment (font px y-offset)
   "Return a `slothbar-layout-segment' for FONT at PX and Y-OFFSET.
-The row top and height are derived from the scaled font line metrics and
-the layout Y offset."
+The row top and height are derived from the scaled font line metrics,
+the layout Y offset, and `slothbar-line-padding'."
   (let* ((line-metrics (fontsloth-scale-horizontal-line-metrics font px))
-         (layout-y (slothbar-module--layout-y font px y-offset)))
+         (layout-y (slothbar-module--layout-y font px y-offset))
+         (padding (slothbar-font--line-padding-pixels))
+         (above (car padding))
+         (below (cdr padding))
+         (base-height (fontsloth-line-metrics-new-line-size line-metrics))
+         (row-height (max 1.0 (+ base-height above below))))
     (slothbar-layout-segment-create
      :font font
      :px px
      :line-metrics line-metrics
-     :row-top (- layout-y)
-     :row-height (fontsloth-line-metrics-new-line-size line-metrics))))
+     :row-top (- (- layout-y) above)
+     :row-height row-height)))
 
 (defun slothbar-module--create-layout (text font fidx px x)
   "Create a `fontsloth-layout' for TEXT, FONT, at size PX and offset x.
