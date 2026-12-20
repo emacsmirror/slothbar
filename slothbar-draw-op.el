@@ -132,10 +132,12 @@ effective `:inverse-video' state."
    :box (slothbar-text-style-box style)
    :inverse-video inverse))
 
-(defun slothbar-draw-op--run-geometry (positions)
+(defun slothbar-draw-op--run-geometry (positions &optional segment)
   "Return a `slothbar-draw-rect' bounding POSITIONS.
-Glyph Y values are negative baseline offsets.  The rectangle covers the
-horizontal advance and vertical ink extent of the run."
+Glyph Y values are negative baseline offsets.  When SEGMENT supplies row
+metrics, use its row top and row height for the vertical extent.  Otherwise
+fall back to the ink extent of POSITIONS.  The rectangle always covers the
+horizontal advance of the run."
   (let ((left nil)
         (right nil)
         (top nil)
@@ -153,11 +155,20 @@ horizontal advance and vertical ink extent of the run."
               right (if right (max right glyph-right) glyph-right)
               top (if top (min top glyph-top) glyph-top)
               bottom (if bottom (max bottom glyph-bottom) glyph-bottom))))
-    (slothbar-draw-rect-create
-     :x (or left 0)
-     :y (or top 0)
-     :width (max 0 (- (or right 0) (or left 0)))
-     :height (max 0 (- (or bottom 0) (or top 0))))))
+    (if (and segment
+             (numberp (slothbar-layout-segment-row-top segment))
+             (numberp (slothbar-layout-segment-row-height segment))
+             (> (slothbar-layout-segment-row-height segment) 0))
+        (slothbar-draw-rect-create
+         :x (or left 0)
+         :y (slothbar-layout-segment-row-top segment)
+         :width (max 0 (- (or right 0) (or left 0)))
+         :height (slothbar-layout-segment-row-height segment))
+      (slothbar-draw-rect-create
+       :x (or left 0)
+       :y (or top 0)
+       :width (max 0 (- (or right 0) (or left 0)))
+       :height (max 0 (- (or bottom 0) (or top 0)))))))
 
 (defun slothbar-draw-op--decoration-spec (value default-color)
   "Normalize decoration face attribute VALUE to a plist or nil.
@@ -221,14 +232,16 @@ DEFAULT-COLOR is used for decorations whose face value is t."
   "Return a list of `slothbar-draw-op' for TEXT-LAYOUT.
 
 TEXT-LAYOUT is a module's text layout: a list of
-`fontsloth-layout-glyph-position' objects interspersed with the color
-commands :push, :pop, :fg, :bg, :bright, and :reverse.  PALETTE is an
-optional resolved style palette vector overriding the foreground colors.
-BG-PALETTE is an optional background style palette vector overriding
+`fontsloth-layout-glyph-position' objects interspersed with
+`slothbar-layout-segment' records and the color commands :push, :pop,
+:fg, :bg, :bright, and :reverse.  PALETTE is an optional resolved style
+palette vector overriding the foreground colors.  BG-PALETTE is an
+optional background style palette vector overriding
 `slothbar-color-map-bg-faces'.  BASE-BACKGROUND is the underlying
 background color used when inverse video fills a run."
   (let ((ops nil)
         (next nil)
+        (segment nil)
         (fgidx 0)
         (bright nil)
         (bgidx nil)
@@ -276,7 +289,8 @@ background color used when inverse video fills a run."
                     (paint-background (if inverse foreground run-background))
                     (style (slothbar-draw-op--effective-style
                              base-style foreground run-background inverse))
-                    (geometry (slothbar-draw-op--run-geometry positions)))
+                    (geometry (slothbar-draw-op--run-geometry positions
+                                                              segment)))
                (push (slothbar-draw-op-create
                       :glyph-positions positions
                       :style style
@@ -293,7 +307,8 @@ background color used when inverse video fills a run."
          ((fontsloth-layout-glyph-position-p pos)
           (push pos next))
          ((slothbar-layout-segment-p pos)
-          nil)
+          (flush)
+          (setq segment pos))
          ((consp pos)
           (pcase (car pos)
             (:push (push (list fgidx bright bgidx reverse) stack))

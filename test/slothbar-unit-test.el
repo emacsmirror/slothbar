@@ -2402,7 +2402,7 @@
         (should (member '(:fg 1) layouts))))))
 
 (ert-deftest slothbar-unit-text-draw-ops-ignores-layout-segments ()
-  "Draw ops ignore layout segment metadata records."
+  "Draw ops ignore layout segment metadata records for glyph content."
   (let* ((a (slothbar-unit--glyph ?a 0))
          (segment (slothbar-layout-segment-create
                    :font 'font :px 10
@@ -2413,6 +2413,71 @@
     (should (equal (mapcar #'fontsloth-layout-glyph-position-parent
                            (slothbar-draw-op-glyph-positions (car ops)))
                    '(?a)))))
+
+(ert-deftest slothbar-unit-text-draw-ops-row-geometry ()
+  "Draw ops use segment row metrics for geometry when available."
+  (let* ((a (slothbar-unit--glyph ?a 0))
+         (b (slothbar-unit--glyph ?b 6))
+         (segment (slothbar-layout-segment-create
+                   :font 'font :px 10
+                   :line-metrics (fontsloth-line-metrics-create 10 -2 0)
+                   :row-top 2.5 :row-height 18))
+         (op (car (slothbar-text-draw-ops (list segment a b))))
+         (geometry (slothbar-draw-op-geometry op)))
+    (should (= 0 (slothbar-draw-rect-x geometry)))
+    (should (= 2.5 (slothbar-draw-rect-y geometry)))
+    (should (= 11 (slothbar-draw-rect-width geometry)))
+    (should (= 18 (slothbar-draw-rect-height geometry)))
+    ;; Decorations follow the row box rather than the glyph ink box.
+    (let* ((style (slothbar-text-style-create
+                   :foreground (slothbar-color-from-name "#ffffff")
+                   :underline t))
+           (palette (vector style nil nil nil nil nil nil nil nil nil))
+           (op (car (slothbar-text-draw-ops
+                     (list segment a '(:fg 0)) palette)))
+           (decorations (slothbar-draw-op-decorations op))
+           (underline (car decorations)))
+      (should (slothbar-draw-decoration-p underline))
+      (should (= 2.5 (slothbar-draw-rect-y (slothbar-draw-op-geometry op))))
+      (should (= 18.5 (slothbar-draw-rect-y
+                       (slothbar-draw-decoration-rect underline))))
+      (should (= 2 (slothbar-draw-rect-height
+                    (slothbar-draw-decoration-rect underline)))))))
+
+(ert-deftest slothbar-unit-text-draw-ops-row-geometry-fallback ()
+  "Draw ops fall back to ink geometry when segment metrics are absent."
+  (let* ((a (slothbar-unit--glyph ?a 0))
+         (b (slothbar-unit--glyph ?b 6))
+         (segment (slothbar-layout-segment-create :font 'font :px 10))
+         (op (car (slothbar-text-draw-ops (list segment a b))))
+         (geometry (slothbar-draw-op-geometry op)))
+    (should (= 0 (slothbar-draw-rect-x geometry)))
+    (should (= 0 (slothbar-draw-rect-y geometry)))
+    (should (= 11 (slothbar-draw-rect-width geometry)))
+    (should (= 10 (slothbar-draw-rect-height geometry)))))
+
+(ert-deftest slothbar-unit-text-draw-ops-segment-splits-runs ()
+  "Segment records split runs and give each its own row geometry."
+  (let* ((a (slothbar-unit--glyph ?a 0))
+         (b (slothbar-unit--glyph ?b 6))
+         (segment-a (slothbar-layout-segment-create
+                     :font 'font :px 10
+                     :line-metrics (fontsloth-line-metrics-create 10 -2 0)
+                     :row-top 1 :row-height 14))
+         (segment-b (slothbar-layout-segment-create
+                     :font 'font :px 10
+                     :line-metrics (fontsloth-line-metrics-create 10 -2 0)
+                     :row-top 3 :row-height 20))
+         (ops (slothbar-text-draw-ops (list segment-a a segment-b b))))
+    (should (= 2 (length ops)))
+    (should (= 1 (slothbar-draw-rect-y
+                  (slothbar-draw-op-geometry (nth 0 ops)))))
+    (should (= 14 (slothbar-draw-rect-height
+                   (slothbar-draw-op-geometry (nth 0 ops)))))
+    (should (= 3 (slothbar-draw-rect-y
+                  (slothbar-draw-op-geometry (nth 1 ops)))))
+    (should (= 20 (slothbar-draw-rect-height
+                   (slothbar-draw-op-geometry (nth 1 ops)))))))
 
 (ert-deftest slothbar-unit-layout-format-parse-before-spec ()
   "Colors are parsed in the format before literal values are substituted."
