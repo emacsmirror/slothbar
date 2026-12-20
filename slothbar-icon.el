@@ -18,6 +18,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'slothbar-color)
 (require 'slothbar-log)
 
 (declare-function umbra-png-read "umbra-png" (path))
@@ -285,13 +286,26 @@ IconThemePath, takes precedence over the theme index."
                  until icon-path
                  finally return icon-path))))
 
+(defun slothbar-icon--background-mode ()
+  "Return `light' or `dark' for icon theme selection.
+Derive the mode from the luminance of the resolved bar background face,
+falling back to the frame background color and then to the frame
+`background-mode' parameter."
+  (let* ((face-color (slothbar-color-face-attribute 'slothbar-bar :background))
+         (frame-color (slothbar-color-from-name
+                       (frame-parameter nil 'background-color)))
+         (color (or face-color frame-color)))
+    (if (and color (slothbar-color-rgb-p color))
+        (if (>= (slothbar-color-luminance color) 0.5) 'light 'dark)
+      (or (frame-parameter nil 'background-mode) 'dark))))
+
 (defun slothbar-icon--preferred-subdirs (dirs &optional themes)
   "Return a list of full paths under DIRS matching THEMES.
 
 THEMES is optional and defaults to the `slothbar-icon-preferred-themes'
-slot corresponding to the current frame background-mode, or `dark' if it
+slot corresponding to `slothbar-icon--background-mode', or `dark' if it
 is not set."
-  (let* ((background-mode (or (frame-parameter nil 'background-mode) 'dark))
+  (let* ((background-mode (slothbar-icon--background-mode))
          (themes (or themes (alist-get background-mode
                                        slothbar-icon-preferred-themes)))
          (dirs (cl-loop for base in dirs
@@ -367,7 +381,7 @@ Exclude members of SEEN from the result."
                  (list theme-paths))
                 ((listp theme-paths) theme-paths)
                 (t nil)))
-         (key (cons (or (frame-parameter nil 'background-mode) 'dark)
+         (key (cons (slothbar-icon--background-mode)
                     (or theme-paths :none))))
     (or (gethash key slothbar-icon--dirs-cache)
         (let* ((roots (slothbar-icon-roots))
@@ -392,7 +406,7 @@ Exclude members of SEEN from the result."
 The `slothbar-icon-dirs' are always searched in addtion to THEME-PATHS."
   (when (and (stringp name) (not (string-empty-p name)))
     (let* ((dirs (slothbar-icon-dirs theme-paths))
-           (bg-mode (or (frame-parameter nil 'background-mode) 'dark))
+           (bg-mode (slothbar-icon--background-mode))
            (key (cons name (cons (or target-height :any) (cons bg-mode dirs))))
            (cached (gethash key slothbar-icon--cache :missing)))
       (if (not (eq cached :missing))

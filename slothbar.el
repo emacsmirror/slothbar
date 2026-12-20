@@ -781,6 +781,8 @@ backgrounds, redraw active popups, and schedule a bar refresh."
         (1+ slothbar--palette-generation))
   (when (fboundp 'slothbar-font--clear-style-chain-cache)
     (slothbar-font--clear-style-chain-cache))
+  (when (fboundp 'slothbar-icon-clear-cache)
+    (slothbar-icon-clear-cache))
   (let ((bars (or slothbar--bars
                   (and slothbar--bar (list slothbar--bar)))))
     (dolist (bar bars)

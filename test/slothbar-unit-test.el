@@ -6272,5 +6272,384 @@ Return a plist with :fill, :row-fills, and :texts."
     (should (eq 'fake-timer cancelled))
     (should-not slothbar--face-refresh-timer)))
 
+(defface slothbar-unit-color-multi-face
+  '((t :inherit (slothbar-unit-color-alt-face
+                 slothbar-unit-color-parent-face)))
+  "Multi-parent test face for slothbar color resolution."
+  :group 'slothbar)
+
+(defface slothbar-unit-empty-face
+  '((t))
+  "Empty test face for palette fallback resolution."
+  :group 'slothbar)
+
+(defface slothbar-unit-advice-face
+  '((t :foreground "#123456"))
+  "Face modified by direct face-change advice tests."
+  :group 'slothbar)
+
+(ert-deftest slothbar-unit-color-face-inheritance-fallback ()
+  "Inheritance lists prefer earlier parents and style fallbacks merge."
+  (should (equal (slothbar-color-from-name "#abcdef")
+                 (slothbar-color-face-attribute
+                  'slothbar-unit-color-multi-face :foreground)))
+  (should (equal (slothbar-color-from-name "#654321")
+                 (slothbar-color-face-attribute
+                  'slothbar-unit-color-multi-face :background)))
+  (let ((style (slothbar-color-resolve-style
+                '(:face slothbar-unit-color-parent-face
+                        :fallback slothbar-unit-style-parent-face))))
+    (should (equal (slothbar-color-from-name "#112233")
+                   (slothbar-text-style-foreground style)))
+    (should (equal (slothbar-color-from-name "#445566")
+                   (slothbar-text-style-background style)))
+    (should (eq t (slothbar-text-style-underline style)))
+    (should (equal "#ff0000" (slothbar-text-style-overline style)))
+    (should (equal '(:color "#00ff00" :style wave)
+                   (slothbar-text-style-strike-through style))))
+  (should (equal (slothbar-color-from-name "#123456")
+                 (slothbar-color-resolve
+                  '(:face slothbar-unit-missing-face
+                          :attribute :background
+                          :fallback "#123456"))))
+  (should-not (slothbar-color-face-attribute-value
+               'slothbar-unit-missing-face :family))
+  (should-not (slothbar-color-face-style 'slothbar-unit-missing-face)))
+
+(ert-deftest slothbar-unit-palette-face-fallback ()
+  "Palette faces fall back to legacy colors and background specs resolve."
+  (let* ((explicit (slothbar-color-from-plist
+                    '(:red #x1111 :green #x2222 :blue #x3333)))
+         (slothbar-color-map-faces
+          (vector nil 'slothbar-unit-empty-face "#112233" explicit))
+         (map (slothbar-color--gen-color-map))
+         (legacy (slothbar-color--legacy-color-map)))
+    (should (equal (aref legacy 0) (aref map 0)))
+    (should (equal (aref legacy 1) (aref map 1)))
+    (should (equal (slothbar-color-from-name "#112233") (aref map 2)))
+    (should (equal explicit (aref map 3))))
+  (let* ((bg (slothbar-color-from-name "#445566"))
+         (slothbar-color-map-bg-faces
+          (vector nil 'slothbar-unit-style-parent-face "#abcdef" bg))
+         (palette (slothbar-color-bg-style-palette)))
+    (should-not (slothbar-text-style-background (aref palette 0)))
+    (should (equal (slothbar-color-from-name "#654321")
+                   (slothbar-text-style-background (aref palette 1))))
+    (should (equal (slothbar-color-from-name "#abcdef")
+                   (slothbar-text-style-background (aref palette 2))))
+    (should (equal bg (slothbar-text-style-background (aref palette 3))))))
+
+(ert-deftest slothbar-unit-bar-module-face-defaults ()
+  "Bar and module face defaults resolve their base faces and arguments."
+  (let* ((bar (slothbar-create))
+         (module (slothbar-module-create :name "default-face-module"))
+         (seen nil))
+    (should (eq 'slothbar-bar (slothbar--bar-face bar)))
+    (should (eq 'slothbar-module (slothbar--module-face module)))
+    (should-not (slothbar--bar-face-remapping bar))
+    (should-not (slothbar--module-face-remapping module))
+    (cl-letf (((symbol-function 'slothbar-color-face-attribute)
+               (lambda (face attribute &optional frame remapping)
+                 (push (list face attribute frame remapping) seen)
+                 nil)))
+      (slothbar--bar-face-attribute bar :foreground)
+      (slothbar--module-face-attribute module :background))
+    (should (equal (nreverse seen)
+                   '((slothbar-bar :foreground nil nil)
+                     (slothbar-module :background nil nil))))))
+
+(ert-deftest slothbar-unit-module-explicit-colors ()
+  "Module color defaults and explicit color slots preserve their values."
+  (let ((module (slothbar-module-create :name "explicit-colors")))
+    (should (eq 'slothbar-module (slothbar-module-face module)))
+    (should-not (slothbar-module-face-remapping module)))
+  (let* ((bg (slothbar-color-from-name "#112233"))
+         (fg (slothbar-color-from-name "#445566"))
+         (colors (slothbar-module-rgb-create
+                  :background-color bg :foreground-color fg)))
+    (should (eq bg (slothbar-module-rgb-background-color colors)))
+    (should (eq fg (slothbar-module-rgb-foreground-color colors)))))
+
+(ert-deftest slothbar-unit-explicit-overrides-survive-theme-change ()
+  "Theme changes preserve explicit bar/module faces, remappings, and colors."
+  (let* ((bar (slothbar-create
+               :config (list :id "explicit-faces"
+                             :face 'slothbar-unit-color-parent-face
+                             :face-remapping
+                             '((slothbar-warning
+                                . slothbar-unit-color-alt-face)))
+               :face 'slothbar-unit-color-parent-face
+               :face-remapping
+               '((slothbar-warning . slothbar-unit-color-alt-face))))
+         (module (slothbar-module-create
+                  :name "explicit-face-module" :width 10
+                  :face 'slothbar-unit-color-alt-face
+                  :face-remapping
+                  '((slothbar-critical
+                     . slothbar-unit-color-parent-face))))
+         (stored-bg (slothbar-color-from-name "#010203"))
+         (slothbar--bars (list bar))
+         (slothbar--bar bar)
+         (slothbar--enabled nil)
+         (slothbar-popup--active nil)
+         (slothbar-color-map-fg (slothbar-color--gen-color-map)))
+    (setf (slothbar-module-bar module) bar
+          (slothbar-module-list bar) (list module)
+          (slothbar-module-rgb-background-color
+           (slothbar-module-colors module)) stored-bg)
+    (slothbar-bar-palette bar)
+    (slothbar-module-palette module)
+    (slothbar--on-theme-change nil)
+    (should (eq 'slothbar-unit-color-parent-face (slothbar-face bar)))
+    (should (equal '((slothbar-warning . slothbar-unit-color-alt-face))
+                   (slothbar-face-remapping bar)))
+    (should (eq 'slothbar-unit-color-alt-face (slothbar-module-face module)))
+    (should (equal '((slothbar-critical . slothbar-unit-color-parent-face))
+                   (slothbar-module-face-remapping module)))
+    (should (eq stored-bg
+                (slothbar-module-rgb-background-color
+                 (slothbar-module-colors module))))
+    (should (equal (slothbar-color-from-name "#112233")
+                   (slothbar--bar-face-attribute bar :foreground)))
+    (should (equal (slothbar-color-from-name "#abcdef")
+                   (slothbar--module-face-attribute module :foreground)))
+    (should (equal (slothbar-color-from-name "#abcdef")
+                   (aref (slothbar-bar-palette bar) 3)))
+    (should (equal (slothbar-color-from-name "#abcdef")
+                   (aref (slothbar-module-palette module) 3)))
+    (should (equal (slothbar-color-from-name "#112233")
+                   (aref (slothbar-module-palette module) 4))))
+  (let ((slothbar-color-map-faces
+         (vector 'slothbar-unit-color-parent-face))
+        (slothbar-color-map-fg (slothbar-color--gen-color-map)))
+    (slothbar--on-theme-change nil)
+    (should (eq 'slothbar-unit-color-parent-face
+                (aref slothbar-color-map-faces 0)))
+    (should (equal (slothbar-color-from-name "#112233")
+                   (aref slothbar-color-map-fg 0)))))
+
+(ert-deftest slothbar-unit-face-backed-format-mapping ()
+  "Format color codes use face-backed foreground and background palettes."
+  (let* ((style-fg (slothbar-color-from-name "#abcdef"))
+         (slothbar-color-map-faces
+          (vector 'slothbar-unit-color-parent-face
+                  'slothbar-unit-style-alt-face))
+         (slothbar-color-map-bg-faces
+          (vector 'slothbar-unit-style-parent-face))
+         (layout (fontsloth-layout-create :current-pos 4))
+         (calls nil))
+    (let ((styles-palette (slothbar-color-style-palette))
+          (bg-palette (slothbar-color-bg-style-palette)))
+      (should (eq 'bold (slothbar-text-style-weight
+                         (aref styles-palette 1))))
+      (should (eq 'oblique (slothbar-text-style-slant
+                            (aref styles-palette 1))))
+      (should (equal style-fg
+                     (slothbar-text-style-foreground
+                      (aref styles-palette 1))))
+      (should (equal (slothbar-color-from-name "#654321")
+                     (slothbar-text-style-background
+                      (aref bg-palette 0)))))
+    (cl-letf (((symbol-function 'slothbar-font--style-chain)
+               (lambda (fidx style)
+                 (push (list fidx style) calls)
+                 '("/fake/font")))
+              ((symbol-function 'slothbar-font--style-px)
+               (lambda (&rest _) 10))
+              ((symbol-function 'fontsloth-load-font)
+               (lambda (path) (list 'font path)))
+              ((symbol-function 'slothbar-module--create-layout-from-fonts)
+               (lambda (&rest _) layout))
+              ((symbol-function 'fontsloth-scale-horizontal-line-metrics)
+               (lambda (&rest _)
+                 (fontsloth-line-metrics-create 10 -2 0)))
+              ((symbol-function 'slothbar-font--vertical-offset)
+               (lambda (&rest _) 0)))
+      (let ((slothbar-font-px-size (vector 10 10 10 10 10 10 10 10 10 10))
+            (slothbar-font-px-delta (vector 0 0 0 0 0 0 0 0 0 0))
+            (slothbar-font-y-delta (vector 0 0 0 0 0 0 0 0 0 0)))
+        (slothbar-module--layout-format "^1a^0b" nil 0)
+        (let ((calls (nreverse calls)))
+          (should (equal (mapcar #'car calls) '(0 0)))
+          (should (eq 'bold (slothbar-text-style-weight
+                             (cadr (nth 0 calls)))))
+          (should (eq 'oblique (slothbar-text-style-slant
+                                (cadr (nth 0 calls)))))
+          (should (equal style-fg
+                         (slothbar-text-style-foreground
+                          (cadr (nth 0 calls)))))
+          (should (equal (slothbar-color-from-name "#112233")
+                         (slothbar-text-style-foreground
+                          (cadr (nth 1 calls))))))))
+    (let* ((a (slothbar-unit--glyph ?a 0))
+           (ops (slothbar-text-draw-ops (list '(:bg 0) a))))
+      (should (= 1 (length ops)))
+      (should (equal (slothbar-color-from-name "#654321")
+                     (slothbar-draw-op-background (car ops)))))))
+
+(ert-deftest slothbar-unit-face-frame-context ()
+  "Face resolution and popup/bar colors honor a supplied frame."
+  (let ((calls nil))
+    (cl-letf (((symbol-function 'face-attribute)
+               (lambda (face attribute &optional frame &rest _)
+                 (push (list face attribute frame) calls)
+                 (when (memq attribute '(:foreground :background))
+                   (pcase (list frame attribute)
+                     (`(frame-a :foreground) "#112233")
+                     (`(frame-a :background) "#445566")
+                     (`(frame-b :foreground) "#abcdef")
+                     (`(frame-b :background) "#654321")
+                     (_ nil))))))
+      (let ((light (slothbar-color-face-style 'slothbar-bar 'frame-a))
+            (dark (slothbar-color-face-style 'slothbar-bar 'frame-b)))
+        (should (equal (slothbar-color-from-name "#112233")
+                       (slothbar-text-style-foreground light)))
+        (should (equal (slothbar-color-from-name "#445566")
+                       (slothbar-text-style-background light)))
+        (should (equal (slothbar-color-from-name "#abcdef")
+                       (slothbar-text-style-foreground dark)))
+        (should (equal (slothbar-color-from-name "#654321")
+                       (slothbar-text-style-background dark))))
+      (should (equal (slothbar-color-from-name "#112233")
+                     (slothbar-color-face-attribute
+                      'slothbar-bar :foreground 'frame-a)))
+      (should (equal (slothbar-color-from-name "#654321")
+                     (slothbar-color-face-attribute
+                      'slothbar-bar :background 'frame-b)))
+      (let ((palette-a (slothbar-color-palette nil 'frame-a))
+            (palette-b (slothbar-color-palette nil 'frame-b)))
+        (should (equal (slothbar-color-from-name "#112233")
+                       (aref palette-a 0)))
+        (should (equal (slothbar-color-from-name "#abcdef")
+                       (aref palette-b 0))))
+      (let ((bg-a (slothbar-color-bg-style-palette nil 'frame-a)))
+        (should (equal (slothbar-color-from-name "#445566")
+                       (slothbar-text-style-background (aref bg-a 0)))))
+      (let ((bar (slothbar-create))
+            (module (slothbar-module-create :name "frame-module")))
+        (should (equal (slothbar-color-from-name "#112233")
+                       (slothbar--bar-face-attribute
+                        bar :foreground 'frame-a)))
+        (should (equal (slothbar-color-from-name "#654321")
+                       (slothbar--module-face-attribute
+                        module :background 'frame-b)))
+        (should (equal (slothbar-color-from-name "#654321")
+                       (slothbar--background-color 'frame-b)))
+        (should (equal (slothbar-color-from-name "#abcdef")
+                       (slothbar--foreground-color 'frame-b))))
+      (should (equal (slothbar-color-from-name "#445566")
+                     (slothbar-popup--background-color 'frame-a)))
+      (should (equal (slothbar-color-from-name "#abcdef")
+                     (slothbar-popup--foreground-color 'frame-b)))
+      (should (equal (slothbar-color-from-name "#445566")
+                     (slothbar-color-find 0 nil 'frame-a)))
+      (should (cl-some (lambda (call) (equal (caddr call) 'frame-a))
+                       calls)))))
+
+(ert-deftest slothbar-unit-face-attribute-advice ()
+  "Direct set-face-attribute changes schedule a face refresh."
+  (let ((scheduled nil))
+    (advice-add 'set-face-attribute :after
+                #'slothbar--on-face-attribute-change)
+    (unwind-protect
+        (progn
+          (cl-letf (((symbol-function 'slothbar--schedule-face-refresh)
+                     (lambda () (setq scheduled t))))
+            (set-face-attribute 'slothbar-unit-advice-face
+                                nil :weight 'bold)
+            (should scheduled)))
+      (advice-remove 'set-face-attribute
+                     #'slothbar--on-face-attribute-change)
+      (face-spec-set 'slothbar-unit-advice-face
+                     '((t :foreground "#123456"))))))
+
+(ert-deftest slothbar-unit-color-luminance ()
+  "Luminance uses straight RGB luma coefficients and ignores alpha."
+  (should (= 0.0 (slothbar-color-luminance
+                  (slothbar-color-rgb-create :red 0 :green 0 :blue 0))))
+  (should (< (abs (- 1.0 (slothbar-color-luminance
+                          (slothbar-color-rgb-create :red #xffff :green #xffff
+                                                     :blue #xffff))))
+             1e-9))
+  (should (< (abs (- 0.299 (slothbar-color-luminance
+                            (slothbar-color-rgb-create
+                             :red #xffff :green 0 :blue 0))))
+             1e-9))
+  (should (< (abs (- 0.587 (slothbar-color-luminance
+                            (slothbar-color-rgb-create
+                             :red 0 :green #xffff :blue 0))))
+             1e-9))
+  (should (< (abs (- 0.114 (slothbar-color-luminance
+                            (slothbar-color-rgb-create
+                             :red 0 :green 0 :blue #xffff))))
+             1e-9))
+  (should (= (slothbar-color-luminance
+              (slothbar-color-rgb-create
+               :red #x8000 :green #x4000 :blue #x2000 :alpha 0))
+             (slothbar-color-luminance
+              (slothbar-color-rgb-create
+               :red #x8000 :green #x4000 :blue #x2000 :alpha #xffff))))
+  (should-not (slothbar-color-luminance nil)))
+
+(ert-deftest slothbar-unit-icon-background-luminance ()
+  "Icon theme mode follows background face luminance with fallbacks."
+  (let* ((light-bg (slothbar-color-from-plist
+                    '(:red #xffff :green #xffff :blue #xffff)))
+         (dark-bg (slothbar-color-from-plist
+                   '(:red 0 :green 0 :blue 0))))
+    (cl-letf (((symbol-function 'slothbar-color-face-attribute)
+               (lambda (face attribute &optional _frame _remapping)
+                 (and (eq face 'slothbar-bar)
+                      (eq attribute :background)
+                      light-bg)))
+              ((symbol-function 'frame-parameter) (lambda (&rest _) nil)))
+      (should (eq 'light (slothbar-icon--background-mode))))
+    (cl-letf (((symbol-function 'slothbar-color-face-attribute)
+               (lambda (face attribute &optional _frame _remapping)
+                 (and (eq face 'slothbar-bar)
+                      (eq attribute :background)
+                      dark-bg)))
+              ((symbol-function 'frame-parameter) (lambda (&rest _) nil)))
+      (should (eq 'dark (slothbar-icon--background-mode))))
+    (cl-letf (((symbol-function 'slothbar-color-face-attribute)
+               (lambda (&rest _) nil))
+              ((symbol-function 'frame-parameter)
+               (lambda (_frame parameter &rest _)
+                 (pcase parameter
+                   ('background-color "#ffffff")
+                   (_ nil)))))
+      (should (eq 'light (slothbar-icon--background-mode))))
+    (cl-letf (((symbol-function 'slothbar-color-face-attribute)
+               (lambda (&rest _) nil))
+              ((symbol-function 'slothbar-color-from-name)
+               (lambda (&rest _) nil))
+              ((symbol-function 'frame-parameter)
+               (lambda (_frame parameter &rest _)
+                 (pcase parameter
+                   ('background-mode 'light)
+                   (_ nil)))))
+      (should (eq 'light (slothbar-icon--background-mode))))
+    (let* ((root (make-temp-file "slothbar-luminance-" t))
+           (light (expand-file-name "light-theme" root))
+           (dark (expand-file-name "dark-theme" root))
+           (slothbar-icon-preferred-themes
+            '((dark "dark-theme") (light "light-theme"))))
+      (unwind-protect
+          (progn
+            (make-directory light)
+            (make-directory dark)
+            (cl-letf (((symbol-function 'slothbar-color-face-attribute)
+                       (lambda (face attribute &optional _frame _remapping)
+                         (and (eq face 'slothbar-bar)
+                              (eq attribute :background)
+                              dark-bg)))
+                      ((symbol-function 'frame-parameter)
+                       (lambda (&rest _) 'light)))
+              (should
+               (equal (mapcar #'file-name-base
+                              (slothbar-icon--preferred-subdirs (list root)))
+                      '("dark-theme")))))
+        (delete-directory root t)))))
+
 (provide 'slothbar-unit-test)
 ;;; slothbar-unit-test.el ends here

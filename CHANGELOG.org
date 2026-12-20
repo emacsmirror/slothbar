@@ -85,6 +85,10 @@ internal and configuration APIs may still change between releases.
   `slothbar-color-map-bg-faces`.  Face changes coalesce into one idle
   refresh, clear cached style font chains, invalidate bar and module
   palettes, and redraw active popups.
+- Add `slothbar-color-luminance` and derive icon background mode from the
+  resolved `slothbar-bar` background face luminance, falling back to the
+  frame background color and then the frame `background-mode`.  Face refreshes
+  also clear the shared icon cache.
 - Add unit coverage for segment metadata, per-run segment records, row-box
   draw-op geometry and ink-box fallback, line padding values and segment row
   geometry, line padding live-refresh watching, font style overrides, height
@@ -110,6 +114,11 @@ internal and configuration APIs may still change between releases.
 - Add unit coverage for face-refresh cache invalidation, debounced face
   attribute changes, palette-face watchers, and cleanup of pending face
   refresh timers.
+- Add unit coverage for multi-parent face inheritance and style fallback,
+  background palette fallback, bar and module face defaults, module color
+  defaults, explicit overrides surviving theme changes, face-backed format
+  and background palette mapping, per-frame face resolution, direct
+  `set-face-attribute` advice, and icon background luminance selection.
 
 * 0.34.2 - 2026-12-18
 

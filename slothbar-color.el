@@ -291,6 +291,16 @@ RED, GREEN, BLUE, and ALPHA are integers in the range 0-65535."
        :blue (min #xffff (round (* (slothbar-color-rgb-blue color) factor)))
        :alpha (slothbar-color-rgb-alpha color)))))
 
+(defun slothbar-color-luminance (color)
+  "Return COLOR's relative luminance in the range 0.0 to 1.0.
+Uses weighted luma coefficients (0.299 red, 0.587 green, and 0.114 blue)
+on the straight 16-bit RGB channels and ignores alpha."
+  (when color
+    (/ (+ (* 0.299 (slothbar-color-rgb-red color))
+          (* 0.587 (slothbar-color-rgb-green color))
+          (* 0.114 (slothbar-color-rgb-blue color)))
+       65535.0)))
+
 (defun slothbar-color-from-plist (plist)
   "Return a `slothbar-color-rgb' from PLIST.
 
