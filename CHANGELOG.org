@@ -45,9 +45,15 @@ internal and configuration APIs may still change between releases.
   `:pop` state for foreground, background, brightness, and inverse video.
   `^R` now persists across foreground color changes until `^r` or `^n`, and
   a trailing `~` on a single foreground code no longer parses as background 0.
+- Render draw-op background fills, inverse-video fills, and underline,
+  overline, and strike-through decorations in both XCB and Wayland backends.
+  XCB uses XRender source-over fills for ARGB module surfaces and GC fills
+  for opaque surfaces.  Wayland blends scaled rectangles into the shm frame.
+- Extend `slothbar-render-fill-rectangle` with an optional rectangle origin.
 - Add unit coverage for draw-op style, geometry, background, reset, reverse,
   and push/pop state, plus background palette resolution, caching, and
-  invalidation.
+  invalidation, backend rectangle fills, and Wayland/XCB background and
+  decoration drawing.
 
 *** Tests
 

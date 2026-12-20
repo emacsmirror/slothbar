@@ -4346,6 +4346,94 @@
       (should (equal (vconcat frame)
                      [0 0 128 128 0 0 128 128])))))
 
+(ert-deftest slothbar-unit-wayland-blend-rect-and-draw-rect ()
+  "Wayland rectangle blending and draw-rect scaling work."
+  (skip-unless (require 'slothbar-backend-wayland nil t))
+  (let ((frame (unibyte-string 128 128 128 128))
+        (color (slothbar-color-from-plist
+                '(:red #xffff :green 0 :blue 0 :alpha #x8000))))
+    (slothbar-backend-wayland--blend-rect frame 4 0 0 1 1 color)
+    (should (equal (vconcat frame) [63 63 191 191])))
+  (let* ((frame (make-string (* 8 6 4) 0))
+         (color (slothbar-color-from-name "#ff0000"))
+         (rect (slothbar-draw-rect-create
+                :x 1 :y 2 :width 2 :height 1)))
+    ;; Scale 2, module at (1, 0) -> buffer rect x=4, y=4, width=4, height=2.
+    (slothbar-backend-wayland--draw-rect frame 32 2 1 0 rect color)
+    (should (equal (vconcat
+                    (substring frame (+ (* 4 32) (* 4 4))
+                               (+ (* 4 32) (* 4 4) 4)))
+                   [0 0 255 255]))
+    (should (equal (vconcat (substring frame 0 4)) [0 0 0 0]))))
+
+(ert-deftest slothbar-unit-wayland-draw-ops-background-decoration ()
+  "Wayland draw ops paint backgrounds and decorations in order."
+  (skip-unless (require 'slothbar-backend-wayland nil t))
+  (let* ((fg (slothbar-color-from-name "#ff0000"))
+         (bg (slothbar-color-from-name "#0000ff"))
+         (deco-color (slothbar-color-from-name "#00ff00"))
+         (geometry (slothbar-draw-rect-create :x 1 :y 0 :width 4 :height 2))
+         (deco-rect (slothbar-draw-rect-create :x 1 :y 1 :width 4 :height 1))
+         (op (slothbar-draw-op-create
+              :glyph-positions nil
+              :color fg
+              :background bg
+              :geometry geometry
+              :decorations (list (slothbar-draw-decoration-create
+                                  :kind 'underline
+                                  :rect deco-rect
+                                  :color deco-color))))
+         (surface (slothbar-backend-wayland-surface--make
+                   :frame-width 8 :frame-height 4 :frame-stride 32
+                   :frame (make-string (* 8 4 4) 0))))
+    (slothbar-backend-wayland--draw-ops surface nil (list op) 2 1)
+    (let ((frame (slothbar-backend-wayland-surface-frame surface)))
+      ;; Background blue at buffer x=3..6, y=1..2.
+      (should (equal (vconcat (substring frame (+ (* 1 32) (* 3 4))
+                                          (+ (* 1 32) (* 3 4) 4)))
+                     [255 0 0 255]))
+      ;; Decoration green at buffer x=3..6, y=2.
+      (should (equal (vconcat (substring frame (+ (* 2 32) (* 3 4))
+                                          (+ (* 2 32) (* 3 4) 4)))
+                     [0 255 0 255]))
+      (should (equal (vconcat (substring frame 0 4)) [0 0 0 0])))))
+
+(ert-deftest slothbar-unit-wayland-draw-ops-inverse-video ()
+  "Wayland draw ops fill inverse-video backgrounds and draw swapped glyphs."
+  (skip-unless (require 'slothbar-backend-wayland nil t))
+  (let* ((fg (slothbar-color-from-name "#ff0000"))
+         (bg (slothbar-color-from-name "#0000ff"))
+         (style (slothbar-text-style-create
+                 :foreground fg :background bg :inverse-video t))
+         (palette (vector style nil nil nil nil nil nil nil nil nil))
+         (glyph (fontsloth-layout-glyph-position-create
+                 :key (fontsloth-layout-glyph-raster-config-create
+                       :glyph-id 1 :px 10 :font-identity "test")
+                 :parent ?a :x 0 :y -10 :width 5 :height 10
+                 :font-index 0 :user-data '("/fake")))
+         (blended nil)
+         (surface (slothbar-backend-wayland-surface--make
+                   :frame-width 8 :frame-height 4 :frame-stride 32
+                   :frame (make-string (* 8 4 4) 0))))
+    (let ((ops (slothbar-text-draw-ops (list glyph) palette nil bg)))
+      (cl-letf (((symbol-function 'slothbar-backend-wayland--glyph)
+                 (lambda (&rest _)
+                   (fontsloth-metrics+pixmap-create
+                    :metrics (fontsloth-metrics-create
+                              :width 1 :height 1)
+                    :pixmap (make-vector 1 255))))
+                ((symbol-function 'slothbar-backend-wayland--blend-glyph)
+                 (lambda (_frame _stride _frame-width _frame-height fg-vector
+                               left top _pixmap _width _height)
+                   (push (list :fg fg-vector :left left :top top) blended))))
+        (slothbar-backend-wayland--draw-ops surface nil ops 0 0)))
+    (let ((frame (slothbar-backend-wayland-surface-frame surface)))
+      ;; Inverse-video fills the run with the logical foreground (red).
+      (should (equal (vconcat (substring frame 0 4)) [0 0 255 255])))
+    (let ((call (car blended)))
+      ;; Glyph color is the logical background (blue): BGRA [255 0 0 255].
+      (should (equal (vconcat (plist-get call :fg)) [255 0 0 255])))))
+
 (ert-deftest slothbar-unit-wayland-glyph-alpha-compositing ()
   "Wayland glyph blending uses source-over and preserves destination alpha."
   (skip-unless (require 'slothbar-backend-wayland nil t))
@@ -5127,6 +5215,95 @@
        'conn 11 22 3 4 5 6 7 8 xcb:render:PictOp:Src)
       (should (= xcb:render:PictOp:Src
                  (slot-value (car composited) 'op))))))
+
+(ert-deftest slothbar-unit-render-xcb-fill-rectangle-origin ()
+  "GC rectangle fills honor an explicit origin."
+  (require 'slothbar-render-xcb)
+  (let ((requests nil))
+    (cl-letf (((symbol-function 'xcb:-+request-checked)
+               (lambda (_c request) (push request requests) nil))
+              ((symbol-function 'xcb:-request-check)
+               (lambda (_c _result) nil)))
+      (slothbar-render-fill-rectangle 'conn 'gc 'drawable 10 5 3 4)
+      (let ((rect (car (slot-value (car requests) 'rectangles))))
+        (should (= 3 (slot-value rect 'x)))
+        (should (= 4 (slot-value rect 'y)))
+        (should (= 10 (slot-value rect 'width)))
+        (should (= 5 (slot-value rect 'height)))))))
+
+(ert-deftest slothbar-unit-xcb-fill-module-rectangle ()
+  "XCB module rectangle fills use ARGB or opaque primitives."
+  (require 'slothbar-backend-xcb)
+  (let* ((backend (slothbar-backend-xcb--make :kind 'xcb :connection 'conn))
+         (color (slothbar-color-from-name "#ff0000"))
+         (rect (slothbar-draw-rect-create :x 1 :y 2 :width 3 :height 4))
+         (argb-surface (slothbar-backend-xcb--module-surface-create
+                        :argb t :picture 'pic))
+         (opaque-surface (slothbar-backend-xcb--module-surface-create
+                          :argb nil :gc 'gc :pixmap 'pm))
+         (argb-calls nil)
+         (gc-fills nil)
+         (gc-requests nil))
+    (cl-letf (((symbol-function 'slothbar-render-fill-argb-rectangle)
+               (lambda (&rest args) (push args argb-calls)))
+              ((symbol-function 'slothbar-render-fill-rectangle)
+               (lambda (&rest args) (push args gc-fills)))
+              ((symbol-function 'xcb:-+request-checked)
+               (lambda (_c request) (push request gc-requests) nil))
+              ((symbol-function 'xcb:-request-check)
+               (lambda (_c _result) nil)))
+      (slothbar-backend-xcb--fill-module-rectangle
+       backend argb-surface rect color)
+      (should (equal (car argb-calls)
+                     (list 'conn 'pic color 1 2 3 4 1.0
+                           xcb:render:PictOp:Over)))
+      (slothbar-backend-xcb--fill-module-rectangle
+       backend opaque-surface rect color)
+      (should (equal (car gc-fills) (list 'conn 'gc 'pm 3 4 1 2)))
+      (should (equal (slot-value (car gc-requests) 'foreground)
+                     (slothbar-render-color->pixel color))))))
+
+(ert-deftest slothbar-unit-xcb-draw-text-background-decoration ()
+  "XCB draw-text fills backgrounds and decorations around glyphs."
+  (require 'slothbar-backend-xcb)
+  (let* ((backend (slothbar-backend-xcb--make :kind 'xcb :connection 'conn))
+         (module (slothbar-module-create :name "xcb-op" :width 4))
+         (surface (slothbar-backend-xcb--module-surface-create
+                   :pixmap 'pm :gs 'gs :picture 'pic :argb t
+                   :pens (make-hash-table :test 'equal)))
+         (bg (slothbar-color-from-name "#0000ff"))
+         (fg (slothbar-color-from-name "#ff0000"))
+         (deco-color (slothbar-color-from-name "#00ff00"))
+         (geometry (slothbar-draw-rect-create :x 0 :y 0 :width 4 :height 2))
+         (deco-rect (slothbar-draw-rect-create :x 0 :y 1 :width 4 :height 1))
+         (op (slothbar-draw-op-create
+              :glyph-positions nil
+              :color fg
+              :background bg
+              :geometry geometry
+              :decorations (list (slothbar-draw-decoration-create
+                                  :kind 'underline
+                                  :rect deco-rect
+                                  :color deco-color))))
+         (calls nil))
+    (cl-letf (((symbol-function 'slothbar-text-draw-ops)
+               (lambda (&rest _) (list op)))
+              ((symbol-function 'slothbar-backend-xcb--fill-module-rectangle)
+               (lambda (_backend _surface rect color)
+                 (push (list :fill rect color) calls)))
+              ((symbol-function 'slothbar-render--create-pen)
+               (lambda (_c _color) 'pen))
+              ((symbol-function 'slothbar-render-draw-text)
+               (lambda (_c _pmap _gs positions color _picture _pen)
+                 (push (list :text color positions) calls))))
+      (slothbar-backend-xcb--draw-text backend module surface))
+    (setq calls (nreverse calls))
+    (should (equal (mapcar #'car calls) '(:fill :text :fill)))
+    (should (equal (nth 1 (nth 0 calls)) geometry))
+    (should (equal (nth 2 (nth 0 calls)) bg))
+    (should (equal (nth 1 (nth 1 calls)) fg))
+    (should (equal (nth 1 (nth 2 calls)) deco-rect))
+    (should (equal (nth 2 (nth 2 calls)) deco-color))))
 
 (ert-deftest slothbar-unit-background-opacity-watcher ()
   "Changing background opacity invalidates bars and triggers a refresh."

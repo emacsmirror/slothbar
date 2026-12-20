@@ -718,6 +718,39 @@ whole bar.  Otherwise only each damaged horizontal span is copied."
     (when-let* ((surface (and bar (slothbar-surface bar))))
       (slothbar-backend-xcb-surface-module-surfaces surface))))
 
+(defun slothbar-backend-xcb--fill-module-rectangle
+    (backend surface rect color)
+  "Fill RECT on module SURFACE with COLOR using BACKEND.
+RECT is a `slothbar-draw-rect' in module-local pixels.  ARGB module
+surfaces use an XRender source-over rectangle.  Opaque surfaces use a GC
+fill rectangle."
+  (when (and rect color)
+    (let* ((connection (slothbar-backend-xcb-connection backend))
+           (x (round (slothbar-draw-rect-x rect)))
+           (y (round (slothbar-draw-rect-y rect)))
+           (width (round (slothbar-draw-rect-width rect)))
+           (height (round (slothbar-draw-rect-height rect))))
+      (when (and (> width 0) (> height 0))
+        (if (slothbar-backend-xcb--module-surface-argb surface)
+            (when-let* ((picture
+                         (slothbar-backend-xcb--module-surface-picture
+                          surface)))
+              (slothbar-render-fill-argb-rectangle
+               connection picture color x y width height 1.0
+               xcb:render:PictOp:Over))
+          (let ((gc (slothbar-backend-xcb--module-surface-gc surface))
+                (pixmap (slothbar-backend-xcb--module-surface-pixmap
+                         surface)))
+            (when (and gc pixmap)
+              (xcb:+request-checked+request-check connection
+                  (make-instance 'xcb:ChangeGC
+                                 :gc gc
+                                 :value-mask xcb:GC:Foreground
+                                 :foreground
+                                 (slothbar-render-color->pixel color)))
+              (slothbar-render-fill-rectangle
+               connection gc pixmap width height x y))))))))
+
 (defun slothbar-backend-xcb--fill-argb-module-background
     (connection surface module bar width height)
   "Fill module SURFACE's ARGB picture on CONNECTION with MODULE's background.
@@ -947,6 +980,11 @@ This is done in the xcb BACKEND."
                      (slothbar-module-style-palette module)
                      (slothbar-module-bg-style-palette module)
                      (slothbar--module-background-color-for module)))
+          (let ((geometry (slothbar-draw-op-geometry op))
+                (background (slothbar-draw-op-background op)))
+            (when (and geometry background)
+              (slothbar-backend-xcb--fill-module-rectangle
+               backend surface geometry background)))
           (let* ((color (slothbar-draw-op-color op))
                  (key (and color
                            (list (slothbar-color-rgb-red color)
@@ -962,7 +1000,13 @@ This is done in the xcb BACKEND."
             (slothbar-render-draw-text
              connection pixmap gs
              (slothbar-draw-op-glyph-positions op)
-             color picture pen)))))))
+             color picture pen))
+          (dolist (decoration (slothbar-draw-op-decorations op))
+            (let ((rect (slothbar-draw-decoration-rect decoration))
+                  (color (slothbar-draw-decoration-color decoration)))
+              (when (and rect color)
+                (slothbar-backend-xcb--fill-module-rectangle
+                 backend surface rect color)))))))))
 
 ;;; Popups
 
