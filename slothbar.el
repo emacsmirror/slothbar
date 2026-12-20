@@ -775,7 +775,8 @@ If UNMAP? is non-nil, first unmap the window."
   "Invalidate face-derived caches and refresh the display.
 Clear cached style font chains, recompute `slothbar-color-map-fg', advance
 `slothbar--palette-generation', invalidate bar and module palettes and
-backgrounds, redraw active popups, and schedule a bar refresh."
+backgrounds, redraw active popups, and schedule an in-place module
+refresh without hiding or remapping bars."
   (setq slothbar-color-map-fg (slothbar-color--gen-color-map)
         slothbar--palette-generation
         (1+ slothbar--palette-generation))
@@ -794,11 +795,7 @@ backgrounds, redraw active popups, and schedule a bar refresh."
             (setf (slothbar-module-needs-refresh? module) t)))
         (slothbar--invalidate-bar-background bar))))
   (when (slothbar-enabled-p)
-    (run-with-idle-timer
-     0 nil
-     (lambda ()
-       (slothbar--refresh t)
-       (slothbar-refresh-modules))))
+    (run-with-idle-timer 0 nil #'slothbar-refresh-modules))
   (when (fboundp 'slothbar-popup--redraw-active)
     (slothbar-popup--redraw-active)))
 

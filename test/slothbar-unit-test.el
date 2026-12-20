@@ -1273,6 +1273,9 @@
          (slothbar--bars (list bar-a bar-b))
          (slothbar--enabled t)
          (refreshed nil)
+         (hidden nil)
+         (shown nil)
+         (modules-refreshed nil)
          (stored-bg (slothbar-module-rgb-background-color
                      (slothbar-module-colors m-a))))
     (setf (slothbar-placements bar-a) :a
@@ -1287,8 +1290,12 @@
                (lambda (_seconds _repeat function) (funcall function)))
               ((symbol-function 'slothbar--refresh)
                (lambda (&optional _) (setq refreshed t)))
+              ((symbol-function 'slothbar-hide)
+               (lambda () (setq hidden t)))
+              ((symbol-function 'slothbar-show)
+               (lambda () (setq shown t)))
               ((symbol-function 'slothbar-refresh-modules)
-               (lambda (&optional _) nil)))
+               (lambda (&optional _) (setq modules-refreshed t))))
       (slothbar--on-theme-change nil))
     (dolist (module (list m-a m-b))
       (should (slothbar-module-needs-refresh? module))
@@ -1299,7 +1306,10 @@
     (should (eq stored-bg
                 (slothbar-module-rgb-background-color
                  (slothbar-module-colors m-a))))
-    (should refreshed)
+    (should-not refreshed)
+    (should-not hidden)
+    (should-not shown)
+    (should modules-refreshed)
     (should-not (slothbar-placements bar-a))
     (should-not (slothbar-placements bar-b))))
 
