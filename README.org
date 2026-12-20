@@ -568,18 +568,22 @@ Slothbar consists of the following primary components:
     ~slothbar-warning~, ~slothbar-critical~, and the decorative palette faces
     ~slothbar-blueish~, ~slothbar-amaranthish~, ~slothbar-pinkish~, and
     ~slothbar-orangeish~. These faces inherit standard Emacs faces such as
-    ~default~, ~shadow~, ~warning~, ~error~, and ~font-lock-*~ so themes style
-    the bar automatically. Legacy ~slothbar-color-*~ values remain fallbacks
-    when face attributes are unspecified. A bar's ~:face~ sets its base face
-    (default ~slothbar-bar~) and a module's ~:face~ sets its base face
-    (default ~slothbar-module~). A bar's or module's ~:face-remapping~ is an
-    alist of ~(FACE . REPLACEMENT)~ entries scoped to that bar or module.
-    Replacements use the same face, color string, color plist, or ~:face~
-    spec forms as ~slothbar-color-resolve~, and module entries take precedence
-    over bar entries. The optional ~ suffix (not in
-    stumpwm) indicates to apply the color locally, meaning only to non color
-    commands preceding the next color command if any. This is implemented as
-    an implicit :push :pop around applicable segments.
+    ~default~, ~shadow~, ~warning~, ~error~, and ~font-lock-*~ so themes style the bar
+    automatically. Legacy ~slothbar-color-*~ values remain fallbacks when face
+    attributes are unspecified. A bar's ~:face~ sets its base face (default
+    ~slothbar-bar~) and a module's ~:face~ sets its base face (default
+    ~slothbar-module~). A bar's or module's ~:face-remapping~ is an alist of ~(FACE
+    . REPLACEMENT)~ entries scoped to that bar or module.  Replacements use the
+    same face, color string, color plist, or ~:face~ spec forms as
+    ~slothbar-color-resolve~, and module entries take precedence over bar
+    entries. Palette face font attributes (~:family~, ~:foundry~, ~:weight~, ~:slant~,
+    ~:width~, and ~:height~) are applied during layout.  Font attributes equal to
+    the default face leave the ~^fN~ font slot unchanged, other font attributes
+    are matched with Emacs font selection (falling back to the slot font
+    chain), and ~:height~ scales the slot's computed pixel size. The optional ~
+    suffix (not in stumpwm) indicates to apply the color locally, meaning only
+    to non color commands preceding the next color command if any. This is
+    implemented as an implicit :push :pop around applicable segments.
   - :push, shorthand ^[
     push the current fg and font onto the stack
   - :pop, shorthand ^]

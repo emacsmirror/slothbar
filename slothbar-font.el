@@ -45,6 +45,7 @@
 (require 'fontsloth)
 (require 'seq)
 
+(require 'slothbar-color)
 (require 'slothbar-log)
 
 ;;; Try to use safe fallback font lists where possible
@@ -165,11 +166,184 @@ FALLBACKS defaults to `slothbar-font-candidate-fallbacks'."
     (delete-dups
      (cons primary (aref slothbar-font--fallback-code-map font-index)))))
 
+(defvar slothbar-font--style-chain-cache (make-hash-table :test 'equal)
+  "Cache of style-resolved font path chains.")
+
+(defun slothbar-font--clear-style-chain-cache ()
+  "Clear cached style-resolved font chains."
+  (clrhash slothbar-font--style-chain-cache))
+
+(defun slothbar-font--style-overrides (style)
+  "Return font-related STYLE attributes differing from the default face.
+The result is a plist with keys :family, :foundry, :weight, :slant,
+:width, and :height.  Attributes matching the default face are nil."
+  (when style
+    (let* ((default (or (slothbar-color-face-style 'default)
+                        (slothbar-text-style-create)))
+           (family (slothbar-text-style-family style))
+           (foundry (slothbar-text-style-foundry style))
+           (weight (slothbar-text-style-weight style))
+           (slant (slothbar-text-style-slant style))
+           (width (slothbar-text-style-width style))
+           (height (slothbar-text-style-height style))
+           (default-height (slothbar-text-style-height default)))
+      (list
+       :family (and family
+                    (not (equal family
+                                (slothbar-text-style-family default)))
+                    family)
+       :foundry (and foundry
+                     (not (equal foundry
+                                 (slothbar-text-style-foundry default)))
+                     foundry)
+       :weight (and weight
+                    (not (equal weight
+                                (slothbar-text-style-weight default)))
+                    weight)
+       :slant (and slant
+                   (not (equal slant
+                               (slothbar-text-style-slant default)))
+                   slant)
+       :width (and width
+                   (not (equal width
+                               (slothbar-text-style-width default)))
+                   width)
+       :height (and (numberp height)
+                    (not (and (numberp default-height)
+                              (= height default-height)))
+                    height)))))
+
+(defun slothbar-font--height-multiplier (height &optional default-height)
+  "Return HEIGHT as a multiplier relative to the default face height.
+Float heights are relative multipliers.  Integer heights are Emacs
+1/10-point values normalized against DEFAULT-HEIGHT, or the default face
+height, or 100 when no suitable default is available."
+  (cond
+   ((null height) 1.0)
+   ((floatp height) (if (> height 0) height 1.0))
+   ((integerp height)
+    (let ((base (or (and (numberp default-height) (>= default-height 10)
+                         default-height)
+                    (let ((value (ignore-errors
+                                   (face-attribute 'default :height))))
+                      (and (numberp value) (>= value 10) value))
+                    100.0)))
+      (if (> height 0) (/ (float height) base) 1.0)))
+   (t 1.0)))
+
+(defun slothbar-font--style-px (font-index style)
+  "Return the pixel size for FONT-INDEX after applying STYLE height.
+The base slot pixel size includes `slothbar-font-px-delta'.  Face
+`:height' values scale that size rather than `fontsloth-font-settings-scale'."
+  (let* ((base (+ (or (aref slothbar-font-px-size font-index) 0)
+                  (or (aref slothbar-font-px-delta font-index) 0)))
+         (height (plist-get (slothbar-font--style-overrides style) :height)))
+    (if height
+        (let ((default-height
+               (slothbar-text-style-height
+                (slothbar-color-face-style 'default))))
+          (max 1.0 (* base (slothbar-font--height-multiplier
+                            height default-height))))
+      base)))
+
+(defun slothbar-font--spec-attributes (overrides)
+  "Return `font-spec' keyword arguments for style OVERRIDES."
+  (let (attributes)
+    (dolist (key '(:foundry :weight :slant :width))
+      (when-let* ((value (plist-get overrides key)))
+        (setq attributes (append attributes (list key value)))))
+    attributes))
+
+(defun slothbar-font--spec-for-name (name overrides)
+  "Return a `font-spec' matching candidate NAME with style OVERRIDES."
+  (let ((attributes (slothbar-font--spec-attributes overrides))
+        (family (plist-get overrides :family)))
+    (apply #'font-spec
+           (append (if family
+                       (list :family family)
+                     (list :name name))
+                   attributes))))
+
+(defun slothbar-font--spec-path (spec)
+  "Return the font file path matching font SPEC, or nil."
+  (let ((info (condition-case nil
+                  (font-info spec)
+                (error nil))))
+    (and info (> (length info) 12) (elt info 12))))
+
+(defun slothbar-font--fallback-names (font-index)
+  "Return fallback font names for FONT-INDEX."
+  (let ((entry (nth font-index slothbar-font-candidate-fallbacks)))
+    (cond
+     ((null entry) nil)
+     ((stringp entry) (list entry))
+     ((listp entry) entry)
+     (t nil))))
+
+(defun slothbar-font--style-chain (font-index style)
+  "Return primary and fallback font paths for FONT-INDEX with STYLE.
+Font family, foundry, weight, slant, and width values differing from the
+default face are resolved with Emacs font matching.  Fall back to the slot's
+base chain when matching fails or no font style overrides apply."
+  (let* ((base (slothbar-font--chain font-index))
+         (overrides (slothbar-font--style-overrides style))
+         (has-overrides
+          (or (plist-get overrides :family)
+              (plist-get overrides :foundry)
+              (plist-get overrides :weight)
+              (plist-get overrides :slant)
+              (plist-get overrides :width))))
+    (if (or (null base) (not has-overrides))
+        base
+      (let ((key (list font-index
+                       (plist-get overrides :family)
+                       (plist-get overrides :foundry)
+                       (plist-get overrides :weight)
+                       (plist-get overrides :slant)
+                       (plist-get overrides :width))))
+        (or (gethash key slothbar-font--style-chain-cache)
+            (let* ((family (plist-get overrides :family))
+                   (primary-names
+                    (if family
+                        (list family)
+                      (let ((slot (nth font-index slothbar-font-candidates)))
+                        (cond ((null slot) nil)
+                              ((stringp slot) (list slot))
+                              ((listp slot) slot)
+                              (t nil)))))
+                   (primary
+                    (or (cl-some
+                         (lambda (name)
+                           (when (stringp name)
+                             (slothbar-font--spec-path
+                              (slothbar-font--spec-for-name
+                               name overrides))))
+                         primary-names)
+                        (car base)))
+                   (fallback-overrides
+                    (let ((copy (copy-sequence overrides)))
+                      (plist-put copy :family nil)
+                      copy))
+                   (fallbacks
+                    (or (cl-loop
+                         for name in (slothbar-font--fallback-names font-index)
+                         for path =
+                         (when (stringp name)
+                           (slothbar-font--spec-path
+                            (slothbar-font--spec-for-name
+                             name fallback-overrides)))
+                         when path collect path)
+                        (cdr base)))
+                   (chain (delete-dups (cons primary fallbacks))))
+              (puthash key chain slothbar-font--style-chain-cache)
+              chain))))))
+
 (defun slothbar-font--apply-color-code-map (candidates)
   "Install CANDIDATES and refresh all font-dependent state."
   (setq slothbar-font--color-code-map candidates
         slothbar-font--fallback-code-map
         (slothbar-font-map-candidate-fallbacks))
+  (slothbar-font--clear-style-chain-cache)
   (when (and (boundp 'slothbar-height) slothbar-height)
     (setq slothbar-font-px-size
           (slothbar-font--precompute-px-sizes slothbar-height candidates)))
@@ -353,6 +527,7 @@ NVAL is the new value; OPER and WHERE filter for direct sets."
              (not (equal nval slothbar-font-candidate-fallbacks)))
     (setq slothbar-font--fallback-code-map
           (slothbar-font-map-candidate-fallbacks nval))
+    (slothbar-font--clear-style-chain-cache)
     (when (and (fboundp 'slothbar-refresh-modules)
                (bound-and-true-p slothbar--enabled))
       (run-at-time 0 nil

@@ -61,12 +61,22 @@ internal and configuration APIs may still change between releases.
   row boxes used by draw-op backgrounds and decorations.  A number applies
   symmetric padding.  A cons cell applies separate above/below padding.
   Changing it refreshes live bars.
+- Resolve palette face font attributes (`:family`, `:foundry`, `:weight`,
+  `:slant`, and `:width`) with Emacs font matching (`font-spec`/`font-info`),
+  cached per font slot and style, with fallback to the base font chain.
+- Apply face `:height` as a pixel-size multiplier for each layout segment
+  (floats relative, integer Emacs 1/10-point values normalized against the
+  default face) rather than changing fontsloth font settings scale.
+- Track foreground style and font slot state across layout construction,
+  including `^[`/`^]` push/pop, and select style-resolved font chains and
+  pixel sizes per segment using the module style palette.
 - Add unit coverage for segment metadata, per-run segment records, row-box
   draw-op geometry and ink-box fallback, line padding values and segment row
-  geometry, line padding live-refresh watching, plus draw-op style, geometry,
-  background, reset, reverse, push/pop state, background palette resolution,
-  caching, invalidation, backend rectangle fills, and Wayland/XCB background
-  and decoration drawing.
+  geometry, line padding live-refresh watching, font style overrides, height
+  to pixel conversion, style-resolved font chains and caching, layout style
+  segmentation, plus draw-op style, geometry, background, reset, reverse,
+  push/pop state, background palette resolution, caching, invalidation,
+  backend rectangle fills, and Wayland/XCB background and decoration drawing.
 
 *** Tests
 
