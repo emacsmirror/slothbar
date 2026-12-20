@@ -1408,6 +1408,16 @@
   (should (equal (slothbar-color-parse-string "^n")
                  '((:bg :reset) (:fg :reset) (:reverse nil)))))
 
+(ert-deftest slothbar-unit-color-parse-state ()
+  "Parser preserves reverse across color changes and resets with ^n."
+  (should (equal (slothbar-color-parse-string "^R^1a^0b^rc")
+                 '((:reverse t) (:bg :reset) (:fg 1) "a"
+                   (:bg :reset) (:fg 0) "b" (:reverse nil) "c")))
+  (should (equal (slothbar-color-parse-string "^12a^34b")
+                 '((:bg 2) (:fg 1) "a" (:bg 4) (:fg 3) "b")))
+  (should (equal (slothbar-color-parse-string "^R^n")
+                 '((:reverse t) (:bg :reset) (:fg :reset) (:reverse nil)))))
+
 (ert-deftest slothbar-unit-color-parse-balanced-forms ()
   "Parenthesized color forms may contain nested data."
   (should (equal (slothbar-color-parse-string
@@ -2281,7 +2291,33 @@
         (cl-letf (((symbol-function 'font-info)
                    (lambda (&rest _) nil)))
           (slothbar-font--clear-style-chain-cache)
-          (should (equal (slothbar-font--style-chain 0 style) base)))))))
+          (should (equal (slothbar-font--style-chain 0 style) base)))
+        (setq seen-specs nil)
+        (let ((full-style (slothbar-text-style-create
+                           :family "Custom Family" :foundry "Foundry"
+                           :weight 'bold :slant 'italic :width 'condensed)))
+          (slothbar-font--clear-style-chain-cache)
+          (slothbar-font--style-chain 0 full-style)
+          (should (cl-some (lambda (spec)
+                             (and (string-equal "Foundry"
+                                                (font-get spec :foundry))
+                                  (eq 'condensed
+                                      (font-get spec :width))
+                                  (eq 'bold (font-get spec :weight))
+                                  (eq 'italic (font-get spec :slant))))
+                           seen-specs)))))))
+
+(ert-deftest slothbar-unit-font-style-chain-cache-clear ()
+  "Font configuration updates clear cached style font chains."
+  (slothbar-font--clear-style-chain-cache)
+  (puthash '(fake-key) '("/cached")
+           slothbar-font--style-chain-cache)
+  (let ((slothbar-height nil)
+        (slothbar--enabled nil))
+    (cl-letf (((symbol-function 'slothbar-font-map-candidate-fallbacks)
+               (lambda (&optional _fallbacks) (make-vector 10 nil))))
+      (slothbar-font--apply-color-code-map (make-vector 10 nil))))
+  (should (= 0 (hash-table-count slothbar-font--style-chain-cache))))
 
 (ert-deftest slothbar-unit-font-vertical-offset ()
   "Vertical offset centers a line box in the bar."
@@ -3305,6 +3341,50 @@
       (should (equal base-bg (slothbar-draw-op-color (nth 0 ops))))
       (should-not (slothbar-draw-op-inverse-video (nth 1 ops)))
       (should (equal fg0 (slothbar-draw-op-color (nth 1 ops)))))))
+
+(ert-deftest slothbar-unit-text-draw-ops-parser-reverse-reset ()
+  "Parsed ^R, ^r, and ^n commands drive draw-op inversion and resets."
+  (let* ((a (slothbar-unit--glyph ?a 0))
+         (b (slothbar-unit--glyph ?b 6))
+         (c (slothbar-unit--glyph ?c 12))
+         (d (slothbar-unit--glyph ?d 18))
+         (fg0 (slothbar-color-from-name "#101010"))
+         (fg1 (slothbar-color-from-name "#202020"))
+         (base-bg (slothbar-color-from-name "#000000"))
+         (palette (vector (slothbar-text-style-create :foreground fg0)
+                          (slothbar-text-style-create :foreground fg1)))
+         (glyphs (list a b c d))
+         (layout (cl-loop for item in
+                          (slothbar-color-parse-string "^R^1a^0b^rc^nd")
+                          if (stringp item) collect (pop glyphs)
+                          else collect item))
+         (ops (slothbar-text-draw-ops layout palette nil base-bg)))
+    (should (= 4 (length ops)))
+    ;; a: ^R and ^1 apply reverse video.
+    (should (slothbar-draw-op-inverse-video (nth 0 ops)))
+    (should (equal base-bg (slothbar-draw-op-color (nth 0 ops))))
+    (should (equal fg1 (slothbar-draw-op-background (nth 0 ops))))
+    ;; b: ^0 changes foreground but ^R still persists.
+    (should (slothbar-draw-op-inverse-video (nth 1 ops)))
+    (should (equal base-bg (slothbar-draw-op-color (nth 1 ops))))
+    (should (equal fg0 (slothbar-draw-op-background (nth 1 ops))))
+    ;; c: ^r turns reverse off.
+    (should-not (slothbar-draw-op-inverse-video (nth 2 ops)))
+    (should (equal fg0 (slothbar-draw-op-color (nth 2 ops))))
+    (should-not (slothbar-draw-op-background (nth 2 ops)))
+    ;; d: ^n resets foreground to slot 0 and reverse to off.
+    (should-not (slothbar-draw-op-inverse-video (nth 3 ops)))
+    (should (equal fg0 (slothbar-draw-op-color (nth 3 ops))))
+    (should-not (slothbar-draw-op-background (nth 3 ops)))))
+
+(ert-deftest slothbar-unit-text-draw-ops-decorations-none ()
+  "Styles without decoration attributes produce no decoration ops."
+  (let* ((a (slothbar-unit--glyph ?a 0))
+         (style (slothbar-text-style-create
+                 :foreground (slothbar-color-from-name "#ffffff")))
+         (palette (vector style nil nil nil nil nil nil nil nil nil))
+         (op (car (slothbar-text-draw-ops (list a) palette))))
+    (should-not (slothbar-draw-op-decorations op))))
 
 (ert-deftest slothbar-unit-bg-style-palette-cache ()
   "Background style palettes resolve, cache, and invalidate per bar/module."
