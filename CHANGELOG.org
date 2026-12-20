@@ -92,6 +92,14 @@ internal and configuration APIs may still change between releases.
 - Treat `*` as a wildcard in two-character color codes: `^*9` changes only the
   background, `^9*` changes only the foreground, and `^**` is a no-op.  Bare
   `^*` preserves the foreground and resets the background.
+- Add `slothbar-layouts` for bar placement and output selection, and
+  `slothbar-default-output` for the default output of layouts and standalone
+  bars.  `slothbar-bars` is now a flat list of bar definitions.  Layout entries
+  own `:output` and optional `:start`/`:center`/`:end` directives containing
+  `:bar` references and fixed or weighted gap items.  Referenced bars require
+  unique `:id`s, each bar can be referenced once across layouts, and
+  unreferenced bars remain standalone.  The old inline group syntax in
+  `slothbar-bars` is removed.
 - Add unit coverage for segment metadata, per-run segment records, row-box
   draw-op geometry and ink-box fallback, line padding values and segment row
   geometry, line padding live-refresh watching, font style overrides, height
@@ -124,6 +132,9 @@ internal and configuration APIs may still change between releases.
   `set-face-attribute` advice, and icon background luminance selection.
 - Add unit coverage for wildcard color-code parsing, layout style state, and
   draw-op color state.
+- Add unit coverage for `slothbar-layouts` normalization, validation, output
+  defaults, standalone fallback for unreferenced bars, desired bar specs,
+  reconciliation, and layout/default-output watchers.
 
 * 0.34.2 - 2026-12-18
 

@@ -251,6 +251,17 @@ compositor."
 		 string)
   :group 'slothbar)
 
+(defcustom slothbar-default-output nil
+  "Default output selector for bar layouts and standalone bars.
+Accepted values match a layout `:output': nil, an output name string, a
+list of output names, or `:each'.  nil selects one bar on
+`slothbar-preferred-display', falling back to the first connected output."
+  :type '(choice (const :tag "Preferred display" nil)
+                 (const :tag "Every output" :each)
+                 (string :tag "Output name")
+                 (repeat :tag "Output names" string))
+  :group 'slothbar)
+
 (defcustom slothbar-is-bottom nil
   "Non-nil to position slothbar at the bottom of the display and nil for top."
   :type 'boolean
@@ -283,31 +294,29 @@ choose explicitly."
   :group 'slothbar)
 
 (defcustom slothbar-bars nil
-  "Bar definitions.
+  "Flat bar definitions.
 
 When non-nil, this list is authoritative: one bar is created for each
-entry and each matching output, and no legacy default bar is added.
-When nil, a non-nil `slothbar-modules' creates one legacy bar.  When
-both are nil, no bars are created.
+entry (and each output selected by `slothbar-layouts' or
+`slothbar-default-output') and no legacy default bar is added.  When nil,
+a non-nil `slothbar-modules' creates one legacy bar.  When both are nil,
+no bars are created.
 
 Each entry is a plist with the following keys:
 
-- `:id' distinguishes bars that would otherwise have the same output.
-- `:output' selects the output or outputs:
-  - nil or omitted: one bar on `slothbar-preferred-display', or the
-    first connected output.
-  - a string: one bar while that output exists.
-  - a list of strings: one bar for each listed output that exists.
-  - `:each': one bar for every connected output.
-  Multiple entries may use `:each' to create multiple bars per output.
+- `:id' identifies the bar.  It is required for bars referenced by
+  `slothbar-layouts'.  Duplicate ids are not allowed.
 - `:modules' is the module list or layout instructions for this bar.
-  Omitted means use `slothbar-modules'; nil means an empty bar.
-- `:height', `:width', `:offset-x', `:offset-y', `:bottom', and
-  `:background-opacity' override the corresponding global settings for this
-  bar.
+  Omitted means use `slothbar-modules'.  Nil means an empty bar.
+- `:height', `:width', `:offset-x', `:offset-y', `:bottom',
+  `:background-opacity', `:face', and `:face-remapping' override the
+  corresponding global settings for this bar.
+
+Output selection and placement live in `slothbar-layouts'.  Standalone bars
+use `slothbar-default-output'.
 
 Changing this variable while slothbar is running reconciles the bar list.
-Bars with a `:id' are updated in place; bars without one are matched by
+Bars with a `:id' are updated in place.  Bars without one are matched by
 config index and output.
 
 The XEmbed tray is single-instance: if it appears in more than one bar,
@@ -315,6 +324,27 @@ the first configured bar keeps it and later instances are skipped."
   :type '(repeat plist)
   :group 'slothbar
   :require 'slothbar-module-requires)
+
+(defcustom slothbar-layouts nil
+  "Bar layout definitions.
+
+Each entry is a layout plist with an optional `:output' selector and
+optional `:start', `:center', and `:end' directives (with `:left' and
+`:right' aliases).  Each directive is a list of item plists:
+
+- `(:bar ID :weight WEIGHT :width PIXELS :align ALIGN)' references a bar
+  from `slothbar-bars' by its `:id'.  `:weight' shares remaining space,
+  `:width' fixes the width, and `:align' aligns fixed-width bars within
+  their slot.
+- `(:gap-px PIXELS)' inserts fixed space.
+- `(:gap-weight WEIGHT)' inserts weighted space.
+
+`:output' accepts nil, an output name string, a list of output names, or
+`:each'.  When omitted, the layout uses `slothbar-default-output'.  Bars
+not referenced by any layout are placed standalone using
+`slothbar-default-output'."
+  :type '(repeat plist)
+  :group 'slothbar)
 
 (defcustom slothbar-before-init-hook nil
   "Functions to run when before slothbar is initialized."
@@ -1258,7 +1288,7 @@ Cancel any existing timer first so repeated startup paths cannot duplicate it."
     built))
 
 (defun slothbar--bar-configs ()
-  "Return the configured bar definitions.
+  "Return the configured flat bar definitions.
 
 A non-nil `slothbar-bars' is authoritative.  Otherwise, a non-nil
 `slothbar-modules' creates the legacy single default bar.  With neither
@@ -1364,18 +1394,22 @@ bar-group layout."
   "Non-nil when another reconciliation is needed.")
 
 (defun slothbar--desired-bar-specs (backend)
-  "Return desired bar specs for BACKEND from `slothbar-bars'."
+  "Return desired bar specs for BACKEND from bars and layouts."
   (let* ((outputs (slothbar-backend-output-names backend))
          (groups (slothbar-bar-layout-normalize
-                  (slothbar--bar-configs)))
+                  slothbar-layouts
+                  (slothbar--bar-configs)
+                  slothbar-default-output))
          (index-table (make-hash-table :test 'eq))
          (next-index 0)
          (specs nil))
     (dolist (group groups)
       (dolist (item (slothbar-bar-layout-group-items group))
         (when (eq :bar (slothbar-bar-layout-item-kind item))
-          (puthash item next-index index-table)
-          (setq next-index (1+ next-index)))))
+          (puthash item (or (slothbar-bar-layout-item-index item)
+                            (prog1 next-index
+                              (setq next-index (1+ next-index))))
+                   index-table))))
     (dolist (group groups)
       (let* ((items (slothbar-bar-layout-group-items group))
              (bar-items
@@ -1441,10 +1475,10 @@ matched by its config index and output."
 (defun slothbar--report-bar-layout-error (err)
   "Report bar layout configuration error ERR without signaling."
   (let ((message (error-message-string err)))
-    (slothbar--log-error "Invalid slothbar-bars layout: %s" message)
+    (slothbar--log-error "Invalid slothbar layout: %s" message)
     (display-warning
      'slothbar
-     (format "Invalid slothbar-bars layout: %s" message)
+     (format "Invalid slothbar layout: %s" message)
      :warning)))
 
 (defun slothbar--update-bar (backend bar spec)
@@ -1691,6 +1725,28 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
              (not (equal nval slothbar-bars)))
     (run-at-time 0 nil #'slothbar--reconcile-bars)))
 
+(defun slothbar--watch-slothbar-layouts (_ nval oper where)
+  "Reconcile bars when `slothbar-layouts' is modified.
+
+`slothbar-layouts' is considered modified when different from NVAL.
+Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
+  (when (and slothbar--enabled
+             (not where)
+             (eq 'set oper)
+             (not (equal nval slothbar-layouts)))
+    (run-at-time 0 nil #'slothbar--reconcile-bars)))
+
+(defun slothbar--watch-slothbar-default-output (_ nval oper where)
+  "Reconcile bars when `slothbar-default-output' is modified.
+
+`slothbar-default-output' is considered modified when different from NVAL.
+Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
+  (when (and slothbar--enabled
+             (not where)
+             (eq 'set oper)
+             (not (equal nval slothbar-default-output)))
+    (run-at-time 0 nil #'slothbar--reconcile-bars)))
+
 (defun slothbar--start ()
   "Start slothbar: open the backend, create bars, and initialize modules."
   (clrhash slothbar--reported-module-failures)
@@ -1720,6 +1776,9 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
               #'slothbar--on-pointer-motion)
     (add-variable-watcher 'slothbar-modules #'slothbar--watch-slothbar-modules)
     (add-variable-watcher 'slothbar-bars #'slothbar--watch-slothbar-bars)
+    (add-variable-watcher 'slothbar-layouts #'slothbar--watch-slothbar-layouts)
+    (add-variable-watcher 'slothbar-default-output
+                          #'slothbar--watch-slothbar-default-output)
     (add-variable-watcher 'slothbar--modules #'slothbar--watch-modules)
     (add-variable-watcher 'slothbar-background-opacity
                           #'slothbar--watch-background-opacity)
@@ -1813,6 +1872,9 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
   (setq slothbar--enabled nil)
   (remove-variable-watcher 'slothbar-modules #'slothbar--watch-slothbar-modules)
   (remove-variable-watcher 'slothbar-bars #'slothbar--watch-slothbar-bars)
+  (remove-variable-watcher 'slothbar-layouts #'slothbar--watch-slothbar-layouts)
+  (remove-variable-watcher 'slothbar-default-output
+                           #'slothbar--watch-slothbar-default-output)
   (remove-variable-watcher 'slothbar--modules #'slothbar--watch-modules)
   (remove-variable-watcher 'slothbar-background-opacity
                            #'slothbar--watch-background-opacity)

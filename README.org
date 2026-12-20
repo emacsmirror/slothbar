@@ -161,39 +161,63 @@ an additional volume module to control microphone volume:
 
 ** Multiple bars
 
-`slothbar-bars` defines one or more bars.  When it is non-nil it is
-authoritative: exactly one bar is created per entry and matching output.
-When it is nil, a non-nil `slothbar-modules` still creates one legacy
-default bar.  When both are nil, slothbar creates no bars.
+`slothbar-bars` is a flat list of bar definitions.  `slothbar-layouts`
+controls bar placement and output selection, and `slothbar-default-output`
+sets the default output for layouts and standalone bars.
 
 #+begin_src emacs-lisp
   (setq slothbar-bars
-        '((:id main
-           :output :each
+        '((:id "main"
+           :height 24
            :modules (:left slothbar-date-create
                            slothbar-workspaces-create
                            :right slothbar-battery-create))
-          (:id secondary
-           :output "HDMI-A-1"
+          (:id "secondary"
            :height 20
            :offset-y 24
            :modules (:left slothbar-focus-create))))
+
+  (setq slothbar-layouts
+        '((:output :each
+           :start ((:bar "main")))
+          (:output "HDMI-A-1"
+           :start ((:bar "secondary")))))
 #+end_src
 
-Each entry is a plist.  `:id` distinguishes entries, and `:output`
-selects where the bar appears:
+When `slothbar-bars` is non-nil it is authoritative.  When it is nil, a
+non-nil `slothbar-modules` creates one legacy default bar.  When both are
+nil, slothbar creates no bars.
 
-- `nil` or omitted: one bar on `slothbar-preferred-display`, falling
-  back to the first connected output.
+Each layout entry in `slothbar-layouts` is a plist with an optional `:output`
+and optional `:start`, `:center`, and `:end` directives (`:left` and `:right`
+alias `:start` and `:end`).  Each directive is a list of item plists:
+
+- `(:bar ID :weight WEIGHT :width PIXELS :align ALIGN)` references a bar
+  from `slothbar-bars` by its `:id`.  Referenced bars must have a unique
+  `:id`.  Each bar can be referenced once across all layouts.
+- `(:gap-px PIXELS)` inserts fixed space.
+- `(:gap-weight WEIGHT)` inserts weighted space.
+
+`:output` accepts:
+
+- `nil` or omitted: use `slothbar-default-output` (when that is also nil,
+  one bar on `slothbar-preferred-display`, falling back to the first
+  connected output).
 - a string: one bar while that output exists.
 - a list of strings: one bar for each listed output that exists.
 - `:each`: one bar for every connected output.
 
-Multiple entries may use `:output :each` to put more than one bar on
-each output.  Bars are created, removed, and recreated as outputs are
-connected and disconnected, and changing `slothbar-bars` while slothbar
-is running reconciles the bar list.  Bars with an `:id` are updated in
-place; bars without one are matched by config index and output.
+`slothbar-default-output` accepts the same forms and is used by layouts
+without `:output` and by bars not referenced by any layout.  Unreferenced
+bars are placed standalone using `slothbar-default-output`.
+
+Multiple layouts may use `:output :each` to put more than one bar on each
+output, using bar geometry such as `:bottom` or `:offset-y` to separate
+them.  Bars are created, removed, and recreated as outputs are connected
+and disconnected.  Changing `slothbar-bars`, `slothbar-layouts`, or
+`slothbar-default-output` while slothbar is running reconciles the bar
+list.  Bars with an `:id` are updated in place.  Bars without one are matched
+by config index and output.
 
 `:modules` accepts the same list as `slothbar-modules`.  When omitted,
 the bar inherits `slothbar-modules`; an explicit `:modules nil` creates

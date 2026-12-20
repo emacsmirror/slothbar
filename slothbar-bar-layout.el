@@ -24,16 +24,19 @@
 
 ;; Pure normalization and geometry for slothbar bar groups.
 ;;
-;; A group entry is a plist with `:start', `:center', and `:end' directives
-;; (with `:left' and `:right' aliases).  Each directive holds a list of items:
-;; bar plists or gaps.  Gaps are written `(:gap-px PIXELS)' or
-;; `(:gap-weight NUMBER)'.
+;; `slothbar-layouts' entries are plists with an optional `:output' selector
+;; and `:start', `:center', and `:end' directives (with `:left' and `:right'
+;; aliases).  Each directive holds a list of item plists: gap items
+;; `(:gap-px PIXELS)' / `(:gap-weight NUMBER)' or bar references
+;; `(:bar ID :width PIXELS :weight NUMBER :align ALIGN)'.
+;; Referenced bars are resolved against flat `slothbar-bars' definitions by
+;; their `:id'.  Bars not referenced by any layout become standalone groups
+;; using the default output selector.
 ;;
 ;; Bars use `:width' for a fixed width or `:weight' for a share of the
 ;; remaining space.  A bar with neither fills the remaining space as if its
 ;; weight were 1.  Weighted bars and weighted gaps share the remaining space
-;; using the same proportional allocation.  Flat bar plists normalize to
-;; independent single-bar groups so they retain their previous identity.
+;; using the same proportional allocation.
 
 ;;; Code:
 
@@ -55,7 +58,8 @@
   directive
   weight
   width
-  align)
+  align
+  index)
 
 (cl-defstruct (slothbar-bar-layout-placement
                (:constructor slothbar-bar-layout-placement-create)
@@ -88,6 +92,15 @@
     (error "Bar :align must be :start, :center, or :end: %S" value))
   value)
 
+(defun slothbar-bar-layout--normalize-output (output)
+  "Validate OUTPUT as a layout output selector."
+  (cond
+   ((or (null output) (eq output :each) (stringp output)) output)
+   ((and (listp output) (cl-every #'stringp output)) output)
+   (t
+    (error "Bar layout :output must be nil, a string, a list of strings, or :each: %S"
+           output))))
+
 (defun slothbar-bar-layout--explicit-width (config)
   "Return CONFIG's explicit :width, or nil."
   (when (plist-member config :width)
@@ -104,6 +117,9 @@
 
 (defun slothbar-bar-layout--gap-item (item directive)
   "Normalize gap ITEM with DIRECTIVE."
+  (cl-loop for key in item by #'cddr
+           unless (memq key '(:gap-px :gap-weight))
+           do (error "Unknown gap layout item key: %S" key))
   (let ((fixed (plist-member item :gap-px))
         (weight (plist-member item :gap-weight)))
     (when (and fixed weight)
@@ -122,147 +138,175 @@
                 (plist-get item :gap-weight) "Gap :gap-weight")
        :align :start)))))
 
-(defun slothbar-bar-layout--bar-item (config directive)
-  "Normalize bar CONFIG with DIRECTIVE."
-  (when (plist-member config :stretch)
-    (error "Bar :stretch is no longer supported; use :weight: %S" config))
-  (let* ((explicit (slothbar-bar-layout--explicit-width config))
-         (specified (when (plist-member config :weight)
-                      (slothbar-bar-layout--normalize-weight
-                       (plist-get config :weight) "Bar :weight")))
-         (weight (cond
-                  (explicit nil)
-                  (specified specified)
-                  (t 1.0))))
+(defun slothbar-bar-layout--validate-placement (item)
+  "Validate layout bar ITEM's placement keys."
+  (when (plist-member item :stretch)
+    (error "Bar layout item :stretch is not supported; use :weight: %S" item))
+  (cl-loop for key in item by #'cddr
+           unless (memq key '(:bar :weight :width :align))
+           do (error "Unknown bar layout item key: %S" key)))
+
+(defun slothbar-bar-layout--bar-item (config index item directive)
+  "Normalize bar CONFIG at bar-definition INDEX with ITEM and DIRECTIVE."
+  (when item
+    (slothbar-bar-layout--validate-placement item))
+  (let* ((explicit
+          (cond
+           ((and item (plist-member item :width))
+            (slothbar-bar-layout--explicit-width item))
+           ((plist-member config :width)
+            (slothbar-bar-layout--explicit-width config))
+           (t nil)))
+         (specified
+          (when (and item (plist-member item :weight))
+            (slothbar-bar-layout--normalize-weight
+             (plist-get item :weight) "Bar :weight")))
+         (weight (cond (explicit nil)
+                       (specified specified)
+                       (t 1.0)))
+         (align (cond
+                 ((and item (plist-member item :align))
+                  (plist-get item :align))
+                 ((plist-member config :align)
+                  (plist-get config :align))
+                 (t :center))))
     (slothbar-bar-layout-item-create
      :kind :bar
      :config config
      :directive directive
      :weight weight
      :width explicit
-     :align (slothbar-bar-layout--normalize-align
-             (if (plist-member config :align)
-                 (plist-get config :align)
-               :center)))))
+     :align (slothbar-bar-layout--normalize-align align)
+     :index index)))
 
-(defun slothbar-bar-layout--item (item directive)
-  "Normalize ITEM with DIRECTIVE."
-  (unless (and (listp item) (keywordp (car item)))
-    (error "Bar layout item must be a plist: %S" item))
-  (if (slothbar-bar-layout--gap-item-p item)
-      (slothbar-bar-layout--gap-item item directive)
-    (slothbar-bar-layout--bar-item item directive)))
+(defun slothbar-bar-layout--validate-bar-definition (config)
+  "Validate flat bar definition CONFIG."
+  (unless (and (listp config)
+               (or (null config) (keywordp (car config))))
+    (error "Bar definition must be a plist: %S" config))
+  (when (plist-member config :stretch)
+    (error "Bar :stretch is not supported; use layout :weight: %S" config))
+  (dolist (key '(:group :group-output :output :start :center :end
+                 :left :right :weight))
+    (when (plist-member config key)
+      (error "Bar definition cannot use layout key %S: %S" key config))))
+
+(defun slothbar-bar-layout--bar-definitions (bars)
+  "Validate BARS and return (CONFIGS . ID-MAP).
+CONFIGS is a list of (CONFIG . INDEX) in BAR order.  ID-MAP maps each
+bar `:id' to its (CONFIG . INDEX) entry."
+  (let ((id-map (make-hash-table :test 'equal))
+        (configs nil))
+    (cl-loop for config in bars
+             for index from 0
+             do (slothbar-bar-layout--validate-bar-definition config)
+                (let ((id (plist-get config :id)))
+                  (when (and id (gethash id id-map))
+                    (error "Duplicate bar :id in `slothbar-bars': %S" id))
+                  (when id
+                    (puthash id (cons config index) id-map)))
+                (push (cons config index) configs))
+    (cons (nreverse configs) id-map)))
 
 (defun slothbar-bar-layout--item-list (value)
-  "Normalize a group directive VALUE to a list of items."
+  "Normalize a layout directive VALUE to a list of items."
   (cond
    ((null value) nil)
    ((and (listp value) (keywordp (car value))) (list value))
    ((listp value) value)
-   (t (error "Group directive must contain item plists: %S" value))))
+   (t (error "Bar layout directive must contain item plists: %S" value))))
 
 (defun slothbar-bar-layout--group-directive-p (key)
   "Return non-nil when KEY is a bar group directive."
   (memq key '(:start :center :end :left :right)))
 
-(defun slothbar-bar-layout--group-items (spec)
-  "Normalize group plist SPEC into layout items."
-  (unless (listp spec)
-    (error "Bar group must be a plist: %S" spec))
-  (let (items)
-    (cl-loop for (key value) on spec by #'cddr
+(defun slothbar-bar-layout--layout-item
+    (item directive id-map referenced)
+  "Normalize layout ITEM with DIRECTIVE.
+Resolve `:bar' references through ID-MAP and mark referenced bar ids in
+REFERENCED."
+  (unless (and (listp item) (keywordp (car item)))
+    (error "Bar layout item must be a plist: %S" item))
+  (if (slothbar-bar-layout--gap-item-p item)
+      (slothbar-bar-layout--gap-item item directive)
+    (unless (plist-member item :bar)
+      (error "Bar layout item must reference :bar or be a gap: %S" item))
+    (let* ((id (plist-get item :bar))
+           (entry (and id (gethash id id-map))))
+      (unless entry
+        (error "Unknown bar :id in `slothbar-layouts': %S" id))
+      (when (gethash id referenced)
+        (error "Bar :id referenced more than once in `slothbar-layouts': %S"
+               id))
+      (puthash id t referenced)
+      (pcase-let ((`(,config . ,index) entry))
+        (slothbar-bar-layout--bar-item config index item directive)))))
+
+(defun slothbar-bar-layout--layout-items (layout id-map referenced)
+  "Parse LAYOUT plist against ID-MAP and REFERENCED.
+Return (OUTPUT OUTPUT-SPECIFIED ITEMS)."
+  (let (items (output nil) (output-specified nil))
+    (cl-loop for (key value) on layout by #'cddr
              do (cond
-                 ((memq key '(:output :group-output)) nil)
+                 ((eq key :output)
+                  (when output-specified
+                    (error "Duplicate layout :output key"))
+                  (setq output (slothbar-bar-layout--normalize-output value)
+                        output-specified t))
                  ((slothbar-bar-layout--group-directive-p key)
                   (let ((directive
                          (slothbar-bar-layout--normalize-directive key)))
                     (dolist (item (slothbar-bar-layout--item-list value))
-                      (push (slothbar-bar-layout--item item directive)
+                      (push (slothbar-bar-layout--layout-item
+                             item directive id-map referenced)
                             items))))
-                 (t (error "Unknown bar group key: %S" key))))
-    (nreverse items)))
+                 (t (error "Unknown bar layout key: %S" key))))
+    (list output output-specified (nreverse items))))
 
-(defun slothbar-bar-layout--finish-group (output output-specified items)
-  "Return a validated group for OUTPUT and ITEMS.
-OUTPUT-SPECIFIED is non-nil when OUTPUT came from an explicit group
-option.  Every bar in the group must resolve to the same output selector."
-  (let* ((group (slothbar-bar-layout-group-create
-                 :output output :items items))
-         (bars (cl-remove-if-not
-                (lambda (item)
-                  (eq :bar (slothbar-bar-layout-item-kind item)))
-                items)))
-    (unless bars
-      (error "Bar group must contain at least one bar"))
-    (let (selectors)
-      (dolist (item bars)
-        (let* ((config (slothbar-bar-layout-item-config item))
-               (bar-output (plist-get config :output))
-               (bar-output-p (plist-member config :output)))
-          (when (and output-specified bar-output-p
-                     (not (equal bar-output output)))
-            (error "Bar :output %S conflicts with group output %S"
-                   bar-output output))
-          (push (if bar-output-p bar-output output) selectors)
-          (unless (cl-every (lambda (selector)
-                              (equal selector (car selectors)))
-                            selectors)
-            (error "Bars in a group must share one output selector: %S"
-                   (nreverse (copy-sequence selectors))))))
-      (setf (slothbar-bar-layout-group-output group) (car selectors)))
-    group))
+(defun slothbar-bar-layout--finish-group (output items)
+  "Return a validated group for OUTPUT and ITEMS."
+  (unless (cl-some (lambda (item)
+                     (eq :bar (slothbar-bar-layout-item-kind item)))
+                   items)
+    (error "Bar group must contain at least one bar"))
+  (slothbar-bar-layout-group-create :output output :items items))
 
-(defun slothbar-bar-layout--group-entry-p (entry)
-  "Return non-nil when ENTRY is a bar group plist."
-  (and (listp entry)
-       (cl-loop for key in entry by #'cddr
-                when (slothbar-bar-layout--group-directive-p key)
-                return t)))
-
-(defun slothbar-bar-layout-normalize-entry (entry)
-  "Normalize one `slothbar-bars' ENTRY into a layout group."
-  (cond
-   ((plist-member entry :group)
-    (when (plist-member entry :modules)
-      (error "A bar entry cannot contain both :group and :modules"))
-    (let* ((spec (plist-get entry :group))
-           (group-output-p
-            (or (and (listp spec) (plist-member spec :group-output))
-                (plist-member entry :group-output)))
-           (output-p (or group-output-p
-                         (and (listp spec) (plist-member spec :output))
-                         (plist-member entry :output)))
-           (output (cond
-                    (group-output-p
-                     (or (and (listp spec) (plist-get spec :group-output))
-                         (plist-get entry :group-output)))
-                    ((and (listp spec) (plist-member spec :output))
-                     (plist-get spec :output))
-                    (t (plist-get entry :output)))))
-      (slothbar-bar-layout--finish-group
-       output output-p (slothbar-bar-layout--group-items spec))))
-   ((slothbar-bar-layout--group-entry-p entry)
-    (when (plist-member entry :modules)
-      (error "A bar group entry cannot also contain :modules"))
-    (let* ((group-output-p (plist-member entry :group-output))
-           (output-p (or group-output-p (plist-member entry :output)))
-           (output (if group-output-p
-                       (plist-get entry :group-output)
-                     (plist-get entry :output))))
-      (slothbar-bar-layout--finish-group
-       output output-p (slothbar-bar-layout--group-items entry))))
-   ((slothbar-bar-layout--gap-item-p entry)
-    (error "Gap items must appear inside a group directive: %S" entry))
-   (t
-    (slothbar-bar-layout--finish-group
-     (plist-get entry :output)
-     (plist-member entry :output)
-     (list (slothbar-bar-layout--bar-item entry nil))))))
-
-(defun slothbar-bar-layout-normalize (entries)
-  "Normalize `slothbar-bars'-style ENTRIES into layout groups.
-Each flat bar entry becomes its own independent single-bar group."
-  (mapcar #'slothbar-bar-layout-normalize-entry entries))
+(defun slothbar-bar-layout-normalize (layouts bars &optional default-output)
+  "Normalize LAYOUTS against flat bar definitions BARS into groups.
+LAYOUTS is a list of layout plists with optional `:output', `:start',
+`:center', and `:end' directives.  BARS is a list of flat bar definition
+plists.  DEFAULT-OUTPUT is the output selector for layouts and standalone
+bars that omit `:output'.  Bars not referenced by any layout become
+standalone groups using DEFAULT-OUTPUT."
+  (let* ((default-output (slothbar-bar-layout--normalize-output default-output))
+         (bar-data (slothbar-bar-layout--bar-definitions bars))
+         (configs (car bar-data))
+         (id-map (cdr bar-data))
+         (referenced (make-hash-table :test 'equal))
+         (layout-groups nil)
+         (standalone-groups nil))
+    (dolist (layout layouts)
+      (unless (and (listp layout)
+                   (or (null layout) (keywordp (car layout))))
+        (error "Bar layout must be a plist: %S" layout))
+      (let* ((parsed (slothbar-bar-layout--layout-items
+                      layout id-map referenced))
+             (output (if (nth 1 parsed) (nth 0 parsed) default-output))
+             (items (nth 2 parsed)))
+        (push (slothbar-bar-layout--finish-group output items)
+              layout-groups)))
+    (dolist (entry configs)
+      (let* ((config (car entry))
+             (index (cdr entry))
+             (id (plist-get config :id)))
+        (unless (and id (gethash id referenced))
+          (push (slothbar-bar-layout--finish-group
+                 default-output
+                 (list (slothbar-bar-layout--bar-item
+                        config index nil nil)))
+                standalone-groups))))
+    (append (nreverse layout-groups)
+            (nreverse standalone-groups))))
 
 (defun slothbar-bar-layout--distribute (total weights)
   "Distribute TOTAL integer pixels across positive WEIGHTS."

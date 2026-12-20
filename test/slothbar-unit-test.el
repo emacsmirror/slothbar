@@ -79,85 +79,158 @@
                    :id))
            :test #'equal))
 
-(ert-deftest slothbar-unit-bar-layout-normalize-flat ()
-  "Each flat bar plist normalizes to an independent group."
-  (let* ((entry (list :output "OUT" :id "flat" :modules '((m))))
-         (groups (slothbar-bar-layout-normalize (list entry)))
-         (group (car groups))
-         (item (car (slothbar-bar-layout-group-items group))))
-    (should (= 1 (length groups)))
-    (should (equal "OUT" (slothbar-bar-layout-group-output group)))
-    (should (= 1 (length (slothbar-bar-layout-group-items group))))
-    (should (equal entry (slothbar-bar-layout-item-config item)))
-    (should (eq :bar (slothbar-bar-layout-item-kind item)))
-    (should (null (slothbar-bar-layout-item-directive item)))
-    (should (= 1.0 (slothbar-bar-layout-item-weight item)))
-    (should (eq :center (slothbar-bar-layout-item-align item)))))
+(ert-deftest slothbar-unit-bar-layout-normalize-standalone ()
+  "Unreferenced flat bars normalize into standalone groups."
+  (let* ((bars (list (list :id "flat" :modules '((m)))
+                     (list :id "wide" :width 100 :align :end)))
+         (groups (slothbar-bar-layout-normalize nil bars "OUT"))
+         (flat (car groups))
+         (wide (cadr groups)))
+    (should (= 2 (length groups)))
+    (should (equal "OUT" (slothbar-bar-layout-group-output flat)))
+    (should (= 1 (length (slothbar-bar-layout-group-items flat))))
+    (let ((item (car (slothbar-bar-layout-group-items flat))))
+      (should (equal (list :id "flat" :modules '((m)))
+                     (slothbar-bar-layout-item-config item)))
+      (should (eq :bar (slothbar-bar-layout-item-kind item)))
+      (should (null (slothbar-bar-layout-item-directive item)))
+      (should (= 1.0 (slothbar-bar-layout-item-weight item)))
+      (should (= 0 (slothbar-bar-layout-item-index item)))
+      (should (eq :center (slothbar-bar-layout-item-align item))))
+    (let ((item (car (slothbar-bar-layout-group-items wide))))
+      (should (= 100 (slothbar-bar-layout-item-width item)))
+      (should (null (slothbar-bar-layout-item-weight item)))
+      (should (eq :end (slothbar-bar-layout-item-align item)))
+      (should (= 1 (slothbar-bar-layout-item-index item))))))
 
-(ert-deftest slothbar-unit-bar-layout-normalize-group ()
-  "Bar groups preserve directive order and content."
-  (let* ((entry
-          (list
-           :output :each
-           :left (list (list :id "a") (list :id "b"))
-           :center (list :id "c")
-           :right (list (list :id "d"))))
-         (group (car (slothbar-bar-layout-normalize (list entry))))
+(ert-deftest slothbar-unit-bar-layout-normalize-layout ()
+  "Layouts resolve :bar references, directives, gaps, and outputs."
+  (let* ((bars (list (list :id "a") (list :id "b")
+                     (list :id "c") (list :id "d")))
+         (layout (list :output :each
+                       :left (list (list :gap-px 4)
+                                   (list :bar "a" :weight 1)
+                                   (list :bar "b" :width 20 :align :end))
+                       :center (list :bar "c")
+                       :right (list (list :bar "d"))))
+         (group (car (slothbar-bar-layout-normalize
+                      (list layout) bars nil)))
          (items (slothbar-bar-layout-group-items group)))
     (should (eq :each (slothbar-bar-layout-group-output group)))
+    (should (= 5 (length items)))
+    (should (eq :gap (slothbar-bar-layout-item-kind (nth 0 items))))
+    (should (= 4 (slothbar-bar-layout-item-width (nth 0 items))))
     (should (equal
              (mapcar (lambda (item)
-                       (cons (plist-get
-                              (slothbar-bar-layout-item-config item)
-                              :id)
+                       (cons (plist-get (slothbar-bar-layout-item-config item)
+                                        :id)
                              (slothbar-bar-layout-item-directive item)))
-                     items)
+                     (cl-remove-if-not
+                      (lambda (item)
+                        (eq :bar (slothbar-bar-layout-item-kind item)))
+                      items))
              '(("a" . :start) ("b" . :start)
                ("c" . :center) ("d" . :end))))
-    (should-error
-     (slothbar-bar-layout-normalize
-      (list (list :start (list (list :id "a")) :modules '((m))))))
-    (should-error
-     (slothbar-bar-layout-normalize
-      (list (list :start (list (list :id "a" :stretch nil))))))))
+    (should (= 20 (slothbar-bar-layout-item-width (nth 2 items))))
+    (should (eq :end (slothbar-bar-layout-item-align (nth 2 items))))))
 
-(ert-deftest slothbar-unit-bar-layout-output-policy ()
-  "Layouts require one shared output selector."
-  (let ((group
-         (car (slothbar-bar-layout-normalize
-               (list (list :group-output "A"
-                           :start (list (list :id "a" :width 10)
-                                        (list :id "b" :width 10))))))))
-    (should (equal "A" (slothbar-bar-layout-group-output group))))
-  (let ((group
-         (car (slothbar-bar-layout-normalize
-               (list (list :group-output "A"
-                           :start (list (list :id "a" :output "A" :width 10)
-                                        (list :id "b" :width 10))))))))
-    (should (equal "A" (slothbar-bar-layout-group-output group))))
+(ert-deftest slothbar-unit-bar-layout-output-default ()
+  "Layouts default output from the default and allow explicit overrides."
+  (let* ((bars (list (list :id "a") (list :id "b")))
+         (default-group
+          (car (slothbar-bar-layout-normalize
+                (list (list :start (list (list :bar "a"))))
+                bars "DEFAULT")))
+         (explicit-group
+          (car (slothbar-bar-layout-normalize
+                (list (list :output "A"
+                            :start (list (list :bar "b"))))
+                bars "DEFAULT"))))
+    (should (equal "DEFAULT" (slothbar-bar-layout-group-output default-group)))
+    (should (equal "A" (slothbar-bar-layout-group-output explicit-group)))
+    (should-error
+     (slothbar-bar-layout-normalize
+      (list (list :output 42 :start (list (list :bar "a"))))
+      bars nil))))
+
+(ert-deftest slothbar-unit-bar-layout-unreferenced-bars ()
+  "Unreferenced bars remain standalone while referenced bars use layouts."
+  (let* ((bars (list (list :id "used") (list :id "free")
+                     (list :modules '((m)))))
+         (layouts (list (list :output "A"
+                              :start (list (list :bar "used")))))
+         (groups (slothbar-bar-layout-normalize layouts bars "DEF")))
+    (should (= 3 (length groups)))
+    (should (equal "A" (slothbar-bar-layout-group-output (nth 0 groups))))
+    (should (equal "used"
+                   (plist-get (slothbar-bar-layout-item-config
+                               (car (slothbar-bar-layout-group-items
+                                     (nth 0 groups))))
+                              :id)))
+    (should (equal '("DEF" "DEF")
+                   (mapcar #'slothbar-bar-layout-group-output
+                           (cdr groups))))
+    (should (equal '(("free") (nil))
+                   (mapcar (lambda (group)
+                             (mapcar (lambda (item)
+                                       (plist-get
+                                        (slothbar-bar-layout-item-config item)
+                                        :id))
+                                     (slothbar-bar-layout-group-items group)))
+                           (cdr groups))))))
+
+(ert-deftest slothbar-unit-bar-layout-validation ()
+  "Invalid bar definitions and layout items signal errors."
   (should-error
    (slothbar-bar-layout-normalize
-    (list (list :start (list (list :id "a" :output "A")
-                             (list :id "b" :output "B"))))))
+    nil (list (list :id "a" :output "A")) nil))
   (should-error
    (slothbar-bar-layout-normalize
-    (list (list :group-output "A"
-                :start (list (list :id "a" :output "B"))))))
+    nil (list (list :id "a" :group nil)) nil))
   (should-error
    (slothbar-bar-layout-normalize
-    (list (list :start (list (list :id "a" :output :each)
-                             (list :id "b" :output "A"))))))
+    nil (list (list :id "a" :start nil)) nil))
   (should-error
    (slothbar-bar-layout-normalize
-    (list (list :start (list (list :gap-px 4)))))))
+    nil (list (list :id "a" :weight 1)) nil))
+  (should-error
+   (slothbar-bar-layout-normalize
+    nil (list (list :id "a") (list :id "a")) nil))
+  (should-error
+   (slothbar-bar-layout-normalize
+    (list (list :start (list (list :bar "missing"))))
+    (list (list :id "a")) nil))
+  (should-error
+   (slothbar-bar-layout-normalize
+    (list (list :start (list (list :bar "a") (list :bar "a"))))
+    (list (list :id "a")) nil))
+  (should-error
+   (slothbar-bar-layout-normalize
+    (list (list :start (list (list :gap-px 4)))) nil nil))
+  (should-error
+   (slothbar-bar-layout-normalize
+    (list (list :bogus 1)) (list (list :id "a")) nil))
+  (should-error
+   (slothbar-bar-layout-normalize
+    (list (list :start (list (list :bar "a" :modules '((m))))))
+    (list (list :id "a")) nil))
+  (should-error
+   (slothbar-bar-layout-normalize
+    (list (list :start (list (list :bar "a" :gap-px 2))))
+    (list (list :id "a")) nil))
+  (should-error
+   (slothbar-bar-layout-normalize
+    (list (list :start (list (list :gap-px 4 :gap-weight 0.5))))
+    nil nil)))
 
 (ert-deftest slothbar-unit-bar-layout-weights ()
   "Weighted bars split available space by weight."
-  (let* ((group
+  (let* ((bars (list (list :id "a") (list :id "b")))
+         (group
           (car (slothbar-bar-layout-normalize
-                (list (list :start
-                            (list (list :id "a" :weight 1)
-                                  (list :id "b" :weight 3)))))))
+                (list (list :start (list (list :bar "a" :weight 1)
+                                         (list :bar "b" :weight 3))))
+                bars nil)))
          (placements (slothbar-bar-layout group 500))
          (a (slothbar-unit--bar-placement placements "a"))
          (b (slothbar-unit--bar-placement placements "b")))
@@ -168,11 +241,12 @@
 
 (ert-deftest slothbar-unit-bar-layout-fixed-and-flex ()
   "Fixed bars keep width while weighted bars share the remainder."
-  (let* ((group
+  (let* ((bars (list (list :id "fixed") (list :id "flex")))
+         (group
           (car (slothbar-bar-layout-normalize
-                (list (list :start
-                            (list (list :id "fixed" :width 100)
-                                  (list :id "flex")))))))
+                (list (list :start (list (list :bar "fixed" :width 100)
+                                         (list :bar "flex"))))
+                bars nil)))
          (placements (slothbar-bar-layout group 500))
          (fixed (slothbar-unit--bar-placement placements "fixed"))
          (flex (slothbar-unit--bar-placement placements "flex")))
@@ -183,11 +257,13 @@
 
 (ert-deftest slothbar-unit-bar-layout-directives ()
   "Start, center, and end blocks align to their edges."
-  (let* ((group
+  (let* ((bars (list (list :id "s") (list :id "c") (list :id "e")))
+         (group
           (car (slothbar-bar-layout-normalize
-                (list (list :start (list (list :id "s" :width 50))
-                            :center (list (list :id "c" :width 100))
-                            :end (list (list :id "e" :width 60)))))))
+                (list (list :start (list (list :bar "s" :width 50))
+                            :center (list (list :bar "c" :width 100))
+                            :end (list (list :bar "e" :width 60))))
+                bars nil)))
          (placements (slothbar-bar-layout group 500))
          (s (slothbar-unit--bar-placement placements "s"))
          (c (slothbar-unit--bar-placement placements "c"))
@@ -199,10 +275,9 @@
 (ert-deftest slothbar-unit-bar-layout-align ()
   "Fixed-width independent bars align within their available space."
   (dolist (case '((:start 0) (:center 200) (:end 400)))
-    (let* ((group
-            (car (slothbar-bar-layout-normalize
-                  (list (list :id "flat" :width 100
-                              :align (car case))))))
+    (let* ((bars (list (list :id "flat" :width 100 :align (car case))))
+           (group
+            (car (slothbar-bar-layout-normalize nil bars nil)))
            (placement (car (slothbar-bar-layout group 500))))
       (should (= (cadr case)
                  (slothbar-bar-layout-placement-x placement)))
@@ -210,13 +285,15 @@
 
 (ert-deftest slothbar-unit-bar-layout-weighted-gaps ()
   "Fixed and weighted gaps share layout space with weighted bars."
-  (let* ((group
+  (let* ((bars (list (list :id "a") (list :id "b")))
+         (group
           (car (slothbar-bar-layout-normalize
                 (list (list :start
                             (list (list :gap-px 4)
-                                  (list :id "a" :weight 0.8)
+                                  (list :bar "a" :weight 0.8)
                                   (list :gap-weight 0.2)
-                                  (list :id "b" :weight 1.0)))))))
+                                  (list :bar "b" :weight 1.0))))
+                bars nil)))
          (placements (slothbar-bar-layout group 1004))
          (a (slothbar-unit--bar-placement placements "a"))
          (b (slothbar-unit--bar-placement placements "b")))
@@ -227,14 +304,16 @@
 
 (ert-deftest slothbar-unit-bar-layout-overlap-and-overflow ()
   "Overlapping and overlong layouts signal errors."
-  (let ((overlap
-         (car (slothbar-bar-layout-normalize
-               (list (list :start (list (list :id "a" :width 300))
-                           :end (list (list :id "b" :width 300))))))))
+  (let* ((bars (list (list :id "a") (list :id "b")))
+         (overlap
+          (car (slothbar-bar-layout-normalize
+                (list (list :start (list (list :bar "a" :width 300))
+                            :end (list (list :bar "b" :width 300))))
+                bars nil))))
     (should-error (slothbar-bar-layout overlap 500)))
   (let ((overrun
          (car (slothbar-bar-layout-normalize
-               (list (list :id "wide" :width 600))))))
+               nil (list (list :id "wide" :width 600)) nil))))
     (should-error (slothbar-bar-layout overrun 500))))
 
 (ert-deftest slothbar-unit-layout-alignment ()
@@ -419,15 +498,19 @@
     (should (eq (slothbar-module--ensure-keymap m) map))))
 
 (ert-deftest slothbar-unit-desired-group-specs ()
-  "Explicit bar groups expand into placed bar specs."
+  "Layouts expand into placed bar specs."
   (let* ((backend (make-slothbar-unit-output-backend
                    :kind 'test :outputs '("A")))
          (slothbar-bars
+          (list (list :id "a") (list :id "b") (list :id "c")))
+         (slothbar-layouts
           (list
            (list
-            :start (list (list :id "a" :output "A" :width 100)
-                         (list :id "b" :output "A" :width 200))
-            :end (list (list :id "c" :output "A" :width 50))))))
+            :output "A"
+            :start (list (list :bar "a" :width 100)
+                         (list :bar "b" :width 200))
+            :end (list (list :bar "c" :width 50)))))
+         (slothbar-default-output nil))
     (cl-letf (((symbol-function 'slothbar--find-display-geometry)
                (lambda (_display)
                  '((x-offset . 10) (y-offset . 20)
@@ -451,12 +534,16 @@
   (let* ((backend (make-slothbar-unit-output-backend
                    :kind 'test :outputs '("A")))
          (slothbar-bars
+          (list (list :id "a") (list :id "b")))
+         (slothbar-layouts
           (list
            (list
+            :output "A"
             :start (list (list :gap-px 4)
-                         (list :id "a" :output "A" :weight 0.8)
+                         (list :bar "a" :weight 0.8)
                          (list :gap-weight 0.2)
-                         (list :id "b" :output "A" :weight 1.0))))))
+                         (list :bar "b" :weight 1.0)))))
+         (slothbar-default-output nil))
     (cl-letf (((symbol-function 'slothbar--find-display-geometry)
                (lambda (_display)
                  '((x-offset . 0) (y-offset . 0)
@@ -475,16 +562,19 @@
                    ("b" "A" 504 500 t))))))))
 
 (ert-deftest slothbar-unit-desired-group-each-output ()
-  "Group output :each expands per output with gaps."
+  "Layout output :each expands per output with gaps."
   (let* ((backend (make-slothbar-unit-output-backend
                    :kind 'test :outputs '("A" "B")))
          (slothbar-bars
+          (list (list :id "a") (list :id "b")))
+         (slothbar-layouts
           (list
            (list
-            :group-output :each
+            :output :each
             :start (list (list :gap-px 10)
-                         (list :id "a" :weight 1)
-                         (list :id "b" :weight 1))))))
+                         (list :bar "a" :weight 1)
+                         (list :bar "b" :weight 1)))))
+         (slothbar-default-output nil))
     (cl-letf (((symbol-function 'slothbar--find-display-geometry)
                (lambda (display)
                  (pcase display
@@ -504,6 +594,43 @@
                  '(("a" "A" 10 200) ("b" "A" 210 200)
                    ("a" "B" 10 100) ("b" "B" 110 100))))))))
 
+(ert-deftest slothbar-unit-desired-default-output-specs ()
+  "Layouts and standalone bars use slothbar-default-output when set."
+  (let* ((backend (make-slothbar-unit-output-backend
+                   :kind 'test :outputs '("A" "B")))
+         (slothbar-bars
+          (list (list :id "in-layout") (list :id "standalone")))
+         (slothbar-layouts
+          (list (list :start (list (list :bar "in-layout")))))
+         (slothbar-default-output "A"))
+    (cl-letf (((symbol-function 'slothbar--find-display-geometry)
+               (lambda (_display)
+                 '((x-offset . 0) (y-offset . 0)
+                   (width . 400) (height . 200)))))
+      (let ((specs (slothbar--desired-bar-specs backend)))
+        (should (= 2 (length specs)))
+        (should (equal
+                 (mapcar (lambda (spec)
+                           (list (plist-get (plist-get spec :config) :id)
+                                 (plist-get spec :output)))
+                         specs)
+                 '(("in-layout" "A") ("standalone" "A")))))))
+  (let* ((backend (make-slothbar-unit-output-backend
+                   :kind 'test :outputs '("A" "B")))
+         (slothbar-bars (list (list :id "standalone")))
+         (slothbar-layouts nil)
+         (slothbar-default-output :each))
+    (cl-letf (((symbol-function 'slothbar--find-display-geometry)
+               (lambda (_display)
+                 '((x-offset . 0) (y-offset . 0)
+                   (width . 400) (height . 200)))))
+      (should (equal
+               (mapcar (lambda (spec)
+                         (list (plist-get (plist-get spec :config) :id)
+                               (plist-get spec :output)))
+                       (slothbar--desired-bar-specs backend))
+               '(("standalone" "A") ("standalone" "B")))))))
+
 (ert-deftest slothbar-unit-reconcile-group-geometry ()
   "Reconciliation creates grouped bars with output-local and root geometry."
   (let* ((backend (make-slothbar-unit-output-backend
@@ -512,13 +639,16 @@
          (slothbar--bars nil)
          (slothbar--enabled nil)
          (slothbar-modules nil)
+         (slothbar-default-output nil)
          (slothbar-bars
+          (list (list :id "a") (list :id "b") (list :id "c")))
+         (slothbar-layouts
           (list
            (list
             :output "A"
-            :start (list (list :id "a" :width 100)
-                         (list :id "b" :width 200))
-            :end (list (list :id "c" :width 50))))))
+            :start (list (list :bar "a" :width 100)
+                         (list :bar "b" :width 200))
+            :end (list (list :bar "c" :width 50))))))
     (cl-letf (((symbol-function 'slothbar--find-display-geometry)
                (lambda (_display)
                  '((x-offset . 10) (y-offset . 20)
@@ -570,8 +700,12 @@
          (slothbar--bars nil)
          (slothbar--enabled nil)
          (slothbar-modules nil)
+         (slothbar-default-output nil)
          (slothbar-bars
-          (list (list :id "main" :output "A" :modules nil :width 100))))
+          (list (list :id "main" :modules nil :width 100)))
+         (slothbar-layouts
+          (list (list :output "A"
+                      :start (list (list :bar "main"))))))
     (cl-letf (((symbol-function 'slothbar--find-display-geometry)
                (lambda (_display)
                  '((x-offset . 0) (y-offset . 0)
@@ -579,9 +713,11 @@
       (slothbar--reconcile-bars)
       (should (= 1 (length slothbar--bars)))
       (let ((bar (car slothbar--bars)))
+        (setq slothbar-layouts
+              (list (list :output "B"
+                          :start (list (list :bar "main")))))
         (setq slothbar-bars
-              (list (list :id "main" :output "B"
-                          :modules nil :width 400)))
+              (list (list :id "main" :modules nil :width 400)))
         (slothbar--reconcile-bars)
         (should (= 1 (length slothbar--bars)))
         (should (eq bar (car slothbar--bars)))
@@ -1021,9 +1157,13 @@
          (slothbar--bars nil)
          (slothbar--enabled nil)
          (slothbar-modules nil)
+         (slothbar-default-output nil)
          (warnings nil)
          (slothbar-bars
-          (list (list :id "keep" :output "A" :width 100))))
+          (list (list :id "keep" :width 100)))
+         (slothbar-layouts
+          (list (list :output "A"
+                      :start (list (list :bar "keep" :width 100))))))
     (cl-letf (((symbol-function 'slothbar--find-display-geometry)
                (lambda (_display)
                  '((x-offset . 0) (y-offset . 0)
@@ -1037,16 +1177,19 @@
       (should (= 1 (length slothbar--bars)))
       (let ((bar (car slothbar--bars)))
         (setq slothbar-bars
+              (list (list :id "a") (list :id "b")))
+        (setq slothbar-layouts
               (list
                (list
-                :start (list (list :id "a" :output "A" :width 300))
-                :end (list (list :id "b" :output "A" :width 300)))))
+                :output "A"
+                :start (list (list :bar "a" :width 300))
+                :end (list (list :bar "b" :width 300)))))
         (slothbar--reconcile-bars)
         (should (= 1 (length slothbar--bars)))
         (should (eq bar (car slothbar--bars)))
         (should (= 1 (length warnings)))
         (should (string-match-p
-                 "Invalid slothbar-bars layout" (car warnings)))))))
+                 "Invalid slothbar layout" (car warnings)))))))
 
 (ert-deftest slothbar-unit-reconcile-replaces-bar-modules ()
   "Changing a running bar's :modules replaces those modules in place."
@@ -1057,7 +1200,7 @@
          (new-module (slothbar-unit-lifecycle-create :name "new"))
          (bar (slothbar-create
                :id '("main" "A")
-               :config '(:id "main" :output "A" :modules nil
+               :config '(:id "main" :modules nil
                          :width 100 :height 20
                          :offset-x 0 :offset-y 0)
                :output "A" :pixel-width 100 :pixel-height 20
@@ -1065,11 +1208,15 @@
          (slothbar--backend backend)
          (slothbar--bars (list bar))
          (slothbar--enabled nil)
+         (slothbar-default-output nil)
          (slothbar-bars
-          (list (list :id "main" :output "A"
+          (list (list :id "main"
                       :modules (list new-module)
                       :width 100 :height 20
-                      :offset-x 0 :offset-y 0))))
+                      :offset-x 0 :offset-y 0)))
+         (slothbar-layouts
+          (list (list :output "A"
+                      :start (list (list :bar "main"))))))
     (setf (slothbar-module-list bar) (list old-module))
     (cl-letf (((symbol-function 'slothbar--find-display-geometry)
                (lambda (_display)
@@ -1092,6 +1239,25 @@
                (lambda () (setq called t))))
       (slothbar--watch-slothbar-bars nil '((:id new)) 'set nil))
     (should called)))
+
+(ert-deftest slothbar-unit-watch-slothbar-layouts ()
+  "Changing layouts or the default output schedules reconciliation."
+  (let ((slothbar-layouts nil)
+        (slothbar-default-output nil)
+        (slothbar--enabled t)
+        (called 0))
+    (cl-letf (((symbol-function 'run-at-time)
+               (lambda (_delay _repeat function) (funcall function)))
+              ((symbol-function 'slothbar--reconcile-bars)
+               (lambda () (cl-incf called))))
+      (slothbar--watch-slothbar-layouts nil '((:start)) 'set nil)
+      (should (= 1 called))
+      (slothbar--watch-slothbar-default-output nil :each 'set nil)
+      (should (= 2 called))
+      (slothbar--watch-slothbar-layouts nil '((:start)) 'let nil)
+      (should (= 2 called))
+      (slothbar--watch-slothbar-default-output nil :each 'let nil)
+      (should (= 2 called)))))
 
 (cl-defstruct (slothbar-unit-failing-init (:include slothbar-module))
   "A module whose initialization fails.")
@@ -1177,24 +1343,32 @@
     (should (equal (slothbar--bar-configs) '((:id one))))))
 
 (ert-deftest slothbar-unit-bar-output-specs ()
-  "Bar definitions expand per output, named output, or default output."
+  "Layouts expand per output, named output, or default output."
   (let ((backend (make-slothbar-unit-output-backend
                   :kind 'test :outputs '("A" "B")))
         (slothbar-bars
-         (list (list :id 'each :output :each)
-               (list :id 'listed :output '("B" "C"))
-               (list :id 'named :output "A")
-               (list :id 'default))))
-    (should
-     (equal
-      (mapcar (lambda (spec)
-                (list (plist-get (plist-get spec :config) :id)
-                      (plist-get spec :output)))
-              (slothbar--desired-bar-specs backend))
-      '((each "A") (each "B")
-        (listed "B")
-        (named "A")
-        (default nil))))))
+         (list (list :id 'each) (list :id 'listed)
+               (list :id 'named) (list :id 'default)))
+        (slothbar-layouts
+         (list
+          (list :output :each :start (list (list :bar 'each)))
+          (list :output '("B" "C") :start (list (list :bar 'listed)))
+          (list :output "A" :start (list (list :bar 'named)))))
+        (slothbar-default-output nil))
+    (cl-letf (((symbol-function 'slothbar--find-display-geometry)
+               (lambda (_display)
+                 '((x-offset . 0) (y-offset . 0)
+                   (width . 400) (height . 200)))))
+      (should
+       (equal
+        (mapcar (lambda (spec)
+                  (list (plist-get (plist-get spec :config) :id)
+                        (plist-get spec :output)))
+                (slothbar--desired-bar-specs backend))
+        '((each "A") (each "B")
+          (listed "B")
+          (named "A")
+          (default nil)))))))
 
 (ert-deftest slothbar-unit-content-damage ()
   "Content damage covers old and new module rectangles."
