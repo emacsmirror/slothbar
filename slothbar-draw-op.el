@@ -51,6 +51,7 @@
 (require 'fontsloth-layout)
 
 (require 'slothbar-color)
+(require 'slothbar-module)
 
 (cl-defstruct
     (slothbar-draw-rect
@@ -288,8 +289,12 @@ background color used when inverse video fills a run."
                      ops))
              (setq next nil))))
       (dolist (pos text-layout)
-        (if (fontsloth-layout-glyph-position-p pos)
-            (push pos next)
+        (cond
+         ((fontsloth-layout-glyph-position-p pos)
+          (push pos next))
+         ((slothbar-layout-segment-p pos)
+          nil)
+         ((consp pos)
           (pcase (car pos)
             (:push (push (list fgidx bright bgidx reverse) stack))
             (:pop (flush)
@@ -314,7 +319,7 @@ background color used when inverse video fills a run."
                         (setq reverse (cond
                                        ((eq value :reset) :default)
                                        (value t)
-                                       (t nil))))))))
+                                       (t nil)))))))))
       (flush))
     (nreverse ops)))
 

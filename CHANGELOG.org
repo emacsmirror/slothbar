@@ -50,10 +50,16 @@ internal and configuration APIs may still change between releases.
   XCB uses XRender source-over fills for ARGB module surfaces and GC fills
   for opaque surfaces.  Wayland blends scaled rectangles into the shm frame.
 - Extend `slothbar-render-fill-rectangle` with an optional rectangle origin.
-- Add unit coverage for draw-op style, geometry, background, reset, reverse,
-  and push/pop state, plus background palette resolution, caching, and
-  invalidation, backend rectangle fills, and Wayland/XCB background and
-  decoration drawing.
+- Record per-segment layout metadata in module text layouts as
+  `slothbar-layout-segment` records with the primary font, pixel size,
+  scaled line metrics, row top, and row height.  Layout segment records are
+  preserved in the text layout and ignored by existing draw-op command
+  processing for now.
+- Add unit coverage for segment metadata, per-run segment records, and
+  draw-op handling of segment markers, plus draw-op style, geometry,
+  background, reset, reverse, push/pop state, background palette resolution,
+  caching, invalidation, backend rectangle fills, and Wayland/XCB background
+  and decoration drawing.
 
 *** Tests
 

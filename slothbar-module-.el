@@ -67,15 +67,33 @@ backend for the pixel resources it needs to draw."
     (when backend
       (slothbar-backend-add-module backend m))))
 
+(defun slothbar-module--layout-y (font px y-offset)
+  "Return the fontsloth layout Y offset for FONT at PX and Y-OFFSET."
+  (+ (or y-offset 0)
+     (slothbar-font--vertical-offset font px)))
+
+(defun slothbar-module--layout-segment (font px y-offset)
+  "Return a `slothbar-layout-segment' for FONT at PX and Y-OFFSET.
+The row top and height are derived from the scaled font line metrics and
+the layout Y offset."
+  (let* ((line-metrics (fontsloth-scale-horizontal-line-metrics font px))
+         (layout-y (slothbar-module--layout-y font px y-offset)))
+    (slothbar-layout-segment-create
+     :font font
+     :px px
+     :line-metrics line-metrics
+     :row-top (- layout-y)
+     :row-height (fontsloth-line-metrics-new-line-size line-metrics))))
+
 (defun slothbar-module--create-layout (text font fidx px x)
   "Create a `fontsloth-layout' for TEXT, FONT, at size PX and offset x.
 FIDX is the index into `slothbar-color-map-fg'."
-  (let* ((l (fontsloth-layout-create)))
+  (let* ((l (fontsloth-layout-create))
+         (y-offset (aref slothbar-font-y-delta fidx)))
     (fontsloth-layout-reset
      l (fontsloth-layout-settings-create
         :x x
-        :y (+ (aref slothbar-font-y-delta fidx)
-              (slothbar-font--vertical-offset font px))))
+        :y (slothbar-module--layout-y font px y-offset)))
     (fontsloth-layout-append
      l `(,font) (fontsloth-layout-text-style-create
                  :text text :px px :font-index 0
@@ -97,8 +115,7 @@ USER-DATA defaults to t and Y-OFFSET to zero."
        layout
        (fontsloth-layout-settings-create
         :x x
-        :y (+ (or y-offset 0)
-              (slothbar-font--vertical-offset primary px))))
+        :y (slothbar-module--layout-y primary px y-offset)))
       (fontsloth-layout-append
        layout fonts
        (fontsloth-layout-text-style-create
@@ -114,33 +131,44 @@ USER-DATA defaults to t and Y-OFFSET to zero."
 (defun slothbar-module--layout-format (format spec lpad)
   "Collect all `fonsloth-layout's necessary to render FORMAT.
 SPEC is a `format-spec' spec for the parts of FORMAT that are not color codes.
-LPAD is the module left padding."
+LPAD is the module left padding.  Each text segment is preceded by a
+`slothbar-layout-segment' recording its font, pixel size, scaled line
+metrics, row top, and row height."
   (cl-loop for part in (slothbar-color-parse-string format)
            with fidx = 0 with font-stack = nil with ls = nil
            for prev-x = lpad
            then (if ls (max prev-x (fontsloth-layout-current-pos (car ls)))
-                  prev-x) collect
+                  prev-x) append
            (if (stringp part)
                (if-let* ((font-paths (slothbar-font--chain fidx)))
                    (let* ((txt (format-spec part spec 'ignore))
-                          (fonts (mapcar #'fontsloth-load-font font-paths))
+                          (fonts (delq nil (mapcar #'fontsloth-load-font
+                                                   font-paths)))
+                          (primary (car fonts))
                           (px (+ (aref slothbar-font-px-size fidx)
                                  (aref slothbar-font-px-delta fidx)))
-                          (l (slothbar-module--create-layout-from-fonts
-                              txt fonts px prev-x font-paths
-                              (aref slothbar-font-y-delta fidx))))
-                     (push l ls) l)
+                          (y-offset (aref slothbar-font-y-delta fidx))
+                          (l (and fonts
+                                  (slothbar-module--create-layout-from-fonts
+                                   txt fonts px prev-x font-paths y-offset))))
+                     (when l (push l ls))
+                     (if (and l primary)
+                         (list (slothbar-module--layout-segment
+                                primary px y-offset)
+                               l)
+                       (list l)))
                  (let ((empty-layout (fontsloth-layout-create
                                       :current-pos (1+ prev-x))))
-                   (push empty-layout ls) empty-layout))
+                   (push empty-layout ls) (list empty-layout)))
              (cl-case (car part)
-               (:push (push fidx font-stack) part)
-               (:pop (setq fidx (pop font-stack)) part)
-               (:font (setq fidx (cadr part)) part)
-               (t part)))))
+               (:push (push fidx font-stack) (list part))
+               (:pop (setq fidx (pop font-stack)) (list part))
+               (:font (setq fidx (cadr part)) (list part))
+               (t (list part))))))
 
 (defsubst slothbar-module--collect-layout-output (layouts)
-  "Collect all layout output from LAYOUTS interspersed with any color codes."
+  "Collect all layout output from LAYOUTS interspersed with any color codes.
+Segment metadata records in LAYOUTS are preserved in the output list."
   (let ((current-pos))
     `(,(cl-loop for l in layouts
                 if (fontsloth-layout-p l)

@@ -52,6 +52,21 @@
 (defvar slothbar-module-min-width 10
   "Let modules have a min width so an empty module is visible.")
 
+(cl-defstruct
+    (slothbar-layout-segment
+     (:constructor slothbar-layout-segment-create)
+     (:copier nil))
+  "Metrics for one laid-out text segment.
+FONT is the primary font object, PX is its pixel size, LINE-METRICS is
+the scaled `fontsloth-line-metrics', ROW-TOP is the top of the line box
+in module-local draw coordinates (increasing downward), and ROW-HEIGHT
+is the line box height derived from the font line metrics."
+  font
+  px
+  line-metrics
+  row-top
+  row-height)
+
 ;; TODO: allow changing backgrounds colors using color codes
 (cl-defstruct
     (slothbar-module-rgb
