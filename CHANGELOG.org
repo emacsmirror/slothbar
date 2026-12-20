@@ -75,6 +75,11 @@ internal and configuration APIs may still change between releases.
   `slothbar-menu-separator`, `slothbar-menu-shortcut`, and
   `slothbar-menu-indicator`.  Menu rendering resolves these faces with
   popup-color blends as fallbacks, and theme changes redraw active popups.
+- Add calendar faces `slothbar-calendar-title`,
+  `slothbar-calendar-weekday`, `slothbar-calendar-day`,
+  `slothbar-calendar-day-current`, `slothbar-calendar-day-muted`, and
+  `slothbar-calendar-separator` for calendar popup titles, headings, days,
+  current cells, muted text/other-month tints, and separators.
 - Add unit coverage for segment metadata, per-run segment records, row-box
   draw-op geometry and ink-box fallback, line padding values and segment row
   geometry, line padding live-refresh watching, font style overrides, height
@@ -94,6 +99,9 @@ internal and configuration APIs may still change between releases.
 - Add unit coverage for popup and menu faces, explicit-only face attribute
   resolution, popup color fallbacks, menu face fallbacks and overrides, and
   active popup redraws on theme changes.
+- Add unit coverage for calendar face definitions, fallback blends, and
+  explicit title, weekday, day, current, muted, and separator overrides in
+  Gregorian and Mayan calendar rendering.
 
 * 0.34.2 - 2026-12-18
 

@@ -215,6 +215,44 @@ An explicit `:foreground' overrides the shortcut text color."
 An explicit `:foreground' overrides the indicator text color."
   :group 'slothbar)
 
+(defface slothbar-calendar-title
+  '((t))
+  "Face for calendar popup titles and navigation arrows.
+An explicit `:foreground' overrides the title text color."
+  :group 'slothbar)
+
+(defface slothbar-calendar-weekday
+  '((t))
+  "Face for calendar weekday labels and section headings.
+An explicit `:foreground' overrides the heading text color."
+  :group 'slothbar)
+
+(defface slothbar-calendar-day
+  '((t))
+  "Face for calendar day labels.
+An explicit `:foreground' overrides the day text color."
+  :group 'slothbar)
+
+(defface slothbar-calendar-day-current
+  '((t))
+  "Face for the current day in a calendar.
+An explicit `:background' fills the current day cell.  An explicit
+`:foreground' overrides its text color."
+  :group 'slothbar)
+
+(defface slothbar-calendar-day-muted
+  '((t))
+  "Face for muted calendar text and other-month cell backgrounds.
+An explicit `:foreground' overrides muted text such as Mayan non-current
+entries and footers.  An explicit `:background' fills other-month cells."
+  :group 'slothbar)
+
+(defface slothbar-calendar-separator
+  '((t))
+  "Face for calendar month separator lines.
+An explicit `:foreground' colors the separator line."
+  :group 'slothbar)
+
 ;;; colors
 
 (cl-defstruct

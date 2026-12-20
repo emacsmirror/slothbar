@@ -54,11 +54,10 @@
 (require 'slothbar-color)
 (require 'slothbar-menu)
 (require 'slothbar-module-)
+(require 'slothbar-popup)
 
 (declare-function slothbar-enabled-p "slothbar" ())
 (declare-function slothbar-refresh-modules "slothbar" (&optional modules bar))
-(declare-function slothbar--background-color "slothbar" ())
-(declare-function slothbar--foreground-color "slothbar" ())
 
 (defgroup slothbar-date nil
   "An Slothbar date module."
@@ -421,16 +420,34 @@ rendering share one cell width."
     (list width (* row-height (+ (length title-lines) 1 13 1))
           right-cell row-height)))
 
+(defun slothbar-date--face-attribute (face attribute fallback)
+  "Return FACE's explicit color ATTRIBUTE, or FALLBACK when unspecified."
+  (or (slothbar-color-face-explicit-attribute face attribute)
+      fallback))
+
 (defun slothbar-mayan--render (view width height cell row-height)
   "Render Mayan VIEW into a WIDTH x HEIGHT frame using CELL/ROW-HEIGHT."
   (let* ((data (slothbar-calendar-view-mayan view))
          (frame (make-string (* width height 4) 0))
-         (background (or (slothbar--background-color)
-                         (slothbar-color-from-name "#000000")))
-         (foreground (or (slothbar--foreground-color)
-                         (slothbar-color-from-name "#ffffff")))
+         (background (slothbar-popup--background-color))
+         (foreground (slothbar-popup--foreground-color))
          (background-alpha (slothbar-popup--background-alpha))
-         (muted (slothbar-menu--mix-color foreground background 0.45))
+         (title-color
+          (slothbar-date--face-attribute
+           'slothbar-calendar-title :foreground foreground))
+         (weekday-color
+          (slothbar-date--face-attribute
+           'slothbar-calendar-weekday :foreground foreground))
+         (day-color
+          (slothbar-date--face-attribute
+           'slothbar-calendar-day :foreground foreground))
+         (current-color
+          (slothbar-date--face-attribute
+           'slothbar-calendar-day-current :foreground day-color))
+         (muted
+          (slothbar-date--face-attribute
+           'slothbar-calendar-day-muted :foreground
+           (slothbar-menu--mix-color foreground background 0.45)))
          (padding slothbar-menu-padding)
          (gap slothbar-date-calendar-column-gap)
          (gutter (slothbar-date--calendar-gutter))
@@ -450,11 +467,11 @@ rendering share one cell width."
          (body-y (+ heading-y row-height))
          (footer-y (+ body-y (* row-height 13))))
     (slothbar-menu--fill frame width height background background-alpha)
-    (slothbar-menu--render-label frame width height padding 0 "◀" foreground)
+    (slothbar-menu--render-label frame width height padding 0 "◀" title-color)
     (slothbar-menu--render-label
      frame width height
      (- width padding (or (slothbar-menu--text-width "▶") 0))
-     0 "▶" foreground)
+     0 "▶" title-color)
     (cl-loop for line in title-lines
              for line-index from 0 do
              (slothbar-menu--render-label
@@ -463,16 +480,16 @@ rendering share one cell width."
                  (max 0 (/ (- available (or (slothbar-menu--text-width line) 0))
                            2)))
               (* row-height line-index)
-              line foreground))
+              line title-color))
     (slothbar-menu--render-label frame width height padding heading-y
-                                 "Tzolk'in" foreground)
+                                 "Tzolk'in" weekday-color)
     (slothbar-menu--render-label frame width height right-x heading-y
-                                 "Haab'" foreground)
+                                 "Haab'" weekday-color)
     (cl-loop for label in tzolkin
              for index from 0 do
              (slothbar-menu--render-label
               frame width height padding (+ body-y (* row-height index))
-              label (if (= index tz-current) foreground muted)))
+              label (if (= index tz-current) current-color muted)))
     (cl-loop for label in haab
              for index from 0 do
              (let ((row (/ index 5))
@@ -484,7 +501,7 @@ rendering share one cell width."
                                 (or (slothbar-menu--text-width label) 0))
                              2)))
                 (+ body-y (* row row-height))
-                label (if (= index haab-current) foreground muted))))
+                label (if (= index haab-current) current-color muted))))
     (let ((footer (format "Long Count %s" (plist-get data :long-count))))
       (slothbar-menu--render-label
        frame width height
@@ -545,10 +562,8 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
   (if (slothbar-calendar-view-mayan view)
       (slothbar-mayan--render view width height cell row-height)
   (let* ((frame (make-string (* width height 4) 0))
-         (background (or (slothbar--background-color)
-                         (slothbar-color-from-name "#000000")))
-         (foreground (or (slothbar--foreground-color)
-                         (slothbar-color-from-name "#ffffff")))
+         (background (slothbar-popup--background-color))
+         (foreground (slothbar-popup--foreground-color))
          (background-alpha (slothbar-popup--background-alpha))
          (padding slothbar-menu-padding)
          (gutter (slothbar-date--calendar-gutter))
@@ -569,18 +584,39 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
          (primary-month (and cell-months
                              (slothbar-date--calendar-majority-month
                               cell-months)))
-         (tint-color (slothbar-menu--mix-color foreground background 0.10))
-         (separator-color (slothbar-menu--mix-color foreground background 0.35))
+         (tint-color
+          (slothbar-date--face-attribute
+           'slothbar-calendar-day-muted :background
+           (slothbar-menu--mix-color foreground background 0.10)))
+         (separator-color
+          (slothbar-date--face-attribute
+           'slothbar-calendar-separator :foreground
+           (slothbar-menu--mix-color foreground background 0.35)))
          (current-day (slothbar-calendar-view-current-day view))
          (current-cell (slothbar-calendar-view-current-cell view))
-         (current-color (slothbar-menu--mix-color foreground background 0.18))
+         (current-color
+          (slothbar-date--face-attribute
+           'slothbar-calendar-day-current :background
+           (slothbar-menu--mix-color foreground background 0.18)))
+         (title-color
+          (slothbar-date--face-attribute
+           'slothbar-calendar-title :foreground foreground))
+         (weekday-color
+          (slothbar-date--face-attribute
+           'slothbar-calendar-weekday :foreground foreground))
+         (day-color
+          (slothbar-date--face-attribute
+           'slothbar-calendar-day :foreground foreground))
+         (current-foreground
+          (slothbar-date--face-attribute
+           'slothbar-calendar-day-current :foreground day-color))
          (seen 0))
     (slothbar-menu--fill frame width height background background-alpha)
-    (slothbar-menu--render-label frame width height padding 0 "◀" foreground)
+    (slothbar-menu--render-label frame width height padding 0 "◀" title-color)
     (slothbar-menu--render-label
      frame width height
      (- width padding (or (slothbar-menu--text-width "▶") 0))
-     0 "▶" foreground)
+     0 "▶" title-color)
     (cl-loop for line in title-lines
              for line-index from 0 do
              (slothbar-menu--render-label
@@ -589,7 +625,7 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                  (max 0 (/ (- available (or (slothbar-menu--text-width line) 0))
                            2)))
               (* row-height line-index)
-              line foreground))
+              line title-color))
     (cl-loop for month-row in cell-months
              for row-index from 0 do
              (dotimes (col columns)
@@ -621,7 +657,7 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
          frame width height
          (+ grid-x (* visual-col (+ cell gap))
             (max 0 (/ (- cell (or (slothbar-menu--text-width label) 0)) 2)))
-         weekday-y label foreground)))
+         weekday-y label weekday-color)))
     (cl-loop for row in rows
              for row-index from 0 do
              (dotimes (col columns)
@@ -631,24 +667,26 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                       (cell-y (+ weekday-y (* row-height (1+ row-index)))))
                  (when (or (numberp day) (stringp day))
                    (cl-incf seen)
-                   (when (or (and current-day (= seen current-day))
-                             (and current-cell
-                                  (= row-index (car current-cell))
-                                  (= col (cdr current-cell))))
-                     (slothbar-menu--fill-row
-                      frame width cell-x cell-y cell row-height
-                      current-color background-alpha))
-                   (let ((label (if (numberp day)
-                                    (number-to-string day)
-                                  day)))
-                     (slothbar-menu--render-label
-                      frame width height
-                      (+ cell-x
-                         (max 0 (/ (- cell
-                                      (or (slothbar-menu--text-width label) 0))
-                                   2)))
-                      cell-y
-                      label foreground))))))
+                   (let ((current-p
+                          (or (and current-day (= seen current-day))
+                              (and current-cell
+                                   (= row-index (car current-cell))
+                                   (= col (cdr current-cell))))))
+                     (when current-p
+                       (slothbar-menu--fill-row
+                        frame width cell-x cell-y cell row-height
+                        current-color background-alpha))
+                     (let ((label (if (numberp day)
+                                      (number-to-string day)
+                                    day)))
+                       (slothbar-menu--render-label
+                        frame width height
+                        (+ cell-x
+                           (max 0 (/ (- cell
+                                        (or (slothbar-menu--text-width label) 0))
+                                     2)))
+                        cell-y
+                        label (if current-p current-foreground day-color))))))))
     frame)))
 
 (defun slothbar-date--calendar-module-x (m)

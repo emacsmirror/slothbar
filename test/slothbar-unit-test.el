@@ -6061,5 +6061,152 @@ Return a plist with :fg, :bg, :fills, :row-fills, and :texts."
       (slothbar--on-theme-change nil))
     (should (equal '(popup popup) redrawn))))
 
+(ert-deftest slothbar-unit-calendar-face-definitions ()
+  "Calendar faces are defined for titles, headings, days, and separators."
+  (dolist (face '(slothbar-calendar-title slothbar-calendar-weekday
+                  slothbar-calendar-day slothbar-calendar-day-current
+                  slothbar-calendar-day-muted slothbar-calendar-separator))
+    (should (facep face))))
+
+(defun slothbar-unit--calendar-face-probe (explicit view)
+  "Render VIEW with EXPLICIT resolver.
+Return a plist with :fill, :row-fills, and :texts."
+  (let* ((fg (slothbar-color-from-plist
+              '(:red #x1000 :green #x2000 :blue #x3000)))
+         (bg (slothbar-color-from-plist
+              '(:red #x4000 :green #x5000 :blue #x6000)))
+         (fills nil)
+         (row-fills nil)
+         (texts nil))
+    (cl-letf (((symbol-function 'slothbar-popup--background-color)
+               (lambda (&optional _frame) bg))
+              ((symbol-function 'slothbar-popup--foreground-color)
+               (lambda (&optional _frame) fg))
+              ((symbol-function 'slothbar-popup--background-alpha)
+               (lambda () 255))
+              ((symbol-function 'slothbar-color-face-explicit-attribute)
+               (lambda (face attribute &optional _frame _remapping)
+                 (funcall explicit face attribute)))
+              ((symbol-function 'slothbar-menu--text-width)
+               (lambda (text) (length (or text ""))))
+              ((symbol-function 'slothbar-menu--fill)
+               (lambda (_frame _width _height color &optional _alpha)
+                 (push color fills)))
+              ((symbol-function 'slothbar-menu--fill-row)
+               (lambda (_frame _width _x _y _row-width _height color
+                              &optional _alpha)
+                 (push color row-fills)))
+              ((symbol-function 'slothbar-menu--render-label)
+               (lambda (_frame _width _height _x _y text color)
+                 (push (cons text color) texts))))
+      (slothbar-date--calendar-render view 200 200 20 20))
+    (list :fg fg :bg bg
+          :fills (nreverse fills)
+          :row-fills (nreverse row-fills)
+          :texts (nreverse texts))))
+
+(defun slothbar-unit--calendar-test-view ()
+  "Return a Gregorian test view with current-day and month boundaries."
+  (slothbar-calendar--normalize-view
+   '(:title "TITLE"
+     :week-length 7
+     :week-start 0
+     :weekdays ["S" "M" "T" "W" "T" "F" "S"]
+     :rows ((1 2 3 4 5 6 7)
+            (8 9 10 11 12 13 14))
+     :current-day 3
+     :cell-months ((nil 12 12 12 12 12 12 12)
+                   (nil 12 12 12 12 1 1 1)))))
+
+(ert-deftest slothbar-unit-calendar-face-fallbacks ()
+  "Unspecified calendar faces fall back to popup colors and blends."
+  (let* ((probe (slothbar-unit--calendar-face-probe
+                 (lambda (&rest _) nil)
+                 (slothbar-unit--calendar-test-view)))
+         (fg (plist-get probe :fg))
+         (bg (plist-get probe :bg))
+         (texts (plist-get probe :texts)))
+    (should (equal (list bg) (plist-get probe :fills)))
+    (dolist (fill (list (slothbar-menu--mix-color fg bg 0.10)
+                        (slothbar-menu--mix-color fg bg 0.35)
+                        (slothbar-menu--mix-color fg bg 0.18)))
+      (should (member fill (plist-get probe :row-fills))))
+    (should (equal fg (cdr (assoc "◀" texts))))
+    (should (equal fg (cdr (assoc "TITLE" texts))))
+    (should (equal fg (cdr (assoc "S" texts))))
+    (should (equal fg (cdr (assoc "1" texts))))
+    (should (equal fg (cdr (assoc "3" texts))))))
+
+(ert-deftest slothbar-unit-calendar-face-overrides ()
+  "Calendar faces override title, weekday, day, current, muted, and separators."
+  (let* ((title-fg (slothbar-color-from-plist
+                    '(:red #x1100 :green #x1200 :blue #x1300)))
+         (weekday-fg (slothbar-color-from-plist
+                      '(:red #x2100 :green #x2200 :blue #x2300)))
+         (day-fg (slothbar-color-from-plist
+                  '(:red #x3100 :green #x3200 :blue #x3300)))
+         (current-fg (slothbar-color-from-plist
+                      '(:red #x4100 :green #x4200 :blue #x4300)))
+         (current-bg (slothbar-color-from-plist
+                      '(:red #x5100 :green #x5200 :blue #x5300)))
+         (muted-fg (slothbar-color-from-plist
+                    '(:red #x6100 :green #x6200 :blue #x6300)))
+         (muted-bg (slothbar-color-from-plist
+                    '(:red #x7100 :green #x7200 :blue #x7300)))
+         (separator-fg (slothbar-color-from-plist
+                        '(:red #x8100 :green #x8200 :blue #x8300)))
+         (explicit
+          (lambda (face attribute)
+            (pcase (list face attribute)
+              (`(slothbar-calendar-title :foreground) title-fg)
+              (`(slothbar-calendar-weekday :foreground) weekday-fg)
+              (`(slothbar-calendar-day :foreground) day-fg)
+              (`(slothbar-calendar-day-current :foreground) current-fg)
+              (`(slothbar-calendar-day-current :background) current-bg)
+              (`(slothbar-calendar-day-muted :foreground) muted-fg)
+              (`(slothbar-calendar-day-muted :background) muted-bg)
+              (`(slothbar-calendar-separator :foreground) separator-fg)
+              (_ nil))))
+         (probe (slothbar-unit--calendar-face-probe
+                 explicit (slothbar-unit--calendar-test-view)))
+         (texts (plist-get probe :texts)))
+    (dolist (fill (list muted-bg current-bg separator-fg))
+      (should (member fill (plist-get probe :row-fills))))
+    (should (equal title-fg (cdr (assoc "◀" texts))))
+    (should (equal title-fg (cdr (assoc "TITLE" texts))))
+    (should (equal weekday-fg (cdr (assoc "S" texts))))
+    (should (equal day-fg (cdr (assoc "1" texts))))
+    (should (equal current-fg (cdr (assoc "3" texts)))))
+  (let* ((abs (calendar-absolute-from-gregorian (quote (12 21 2012))))
+         (view (slothbar-calendar-view 'mayan abs 0))
+         (data (slothbar-calendar-view-mayan view))
+         (muted-fg (slothbar-color-from-plist
+                    '(:red #x9000 :green #x9100 :blue #x9200)))
+         (current-fg (slothbar-color-from-plist
+                      '(:red #xa000 :green #xa100 :blue #xa200)))
+         (weekday-fg (slothbar-color-from-plist
+                      '(:red #xb000 :green #xb100 :blue #xb200)))
+         (title-fg (slothbar-color-from-plist
+                    '(:red #xc000 :green #xc100 :blue #xc200)))
+         (explicit
+          (lambda (face attribute)
+            (pcase (list face attribute)
+              (`(slothbar-calendar-title :foreground) title-fg)
+              (`(slothbar-calendar-weekday :foreground) weekday-fg)
+              (`(slothbar-calendar-day :foreground) nil)
+              (`(slothbar-calendar-day-current :foreground) current-fg)
+              (`(slothbar-calendar-day-muted :foreground) muted-fg)
+              (_ nil))))
+         (probe (slothbar-unit--calendar-face-probe explicit view))
+         (texts (plist-get probe :texts))
+         (tz-current (nth (plist-get data :tzolkin-current)
+                          (plist-get data :tzolkin)))
+         (footer (format "Long Count %s" (plist-get data :long-count))))
+    (should (equal weekday-fg (cdr (assoc "Tzolk'in" texts))))
+    (should (equal weekday-fg (cdr (assoc "Haab'" texts))))
+    (should (equal title-fg (cdr (assoc "◀" texts))))
+    (should (equal muted-fg (cdr (assoc footer texts))))
+    (should (equal current-fg (cdr (assoc tz-current texts))))))
+
 (provide 'slothbar-unit-test)
 ;;; slothbar-unit-test.el ends here
