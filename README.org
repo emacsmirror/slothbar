@@ -584,6 +584,13 @@ Slothbar consists of the following primary components:
     suffix (not in stumpwm) indicates to apply the color locally, meaning only
     to non color commands preceding the next color command if any. This is
     implemented as an implicit :push :pop around applicable segments.
+  - :bg and wildcard slot selection, shorthand ^[0-9*][0-9*]~?
+    The first character selects the foreground palette slot and the optional
+    second selects the background palette slot.  An asterisk leaves that slot
+    unchanged, so ^*9 changes only the background, ^9* changes only the
+    foreground, and ^** is a no-op.  A single code such as ^9 or ^* resets the
+    background unless the second character is present.  Background slots
+    resolve through ~slothbar-color-map-bg-faces~.
   - :push, shorthand ^[
     push the current fg and font onto the stack
   - :pop, shorthand ^]

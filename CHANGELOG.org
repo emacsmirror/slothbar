@@ -89,6 +89,9 @@ internal and configuration APIs may still change between releases.
   resolved `slothbar-bar` background face luminance, falling back to the
   frame background color and then the frame `background-mode`.  Face refreshes
   also clear the shared icon cache.
+- Treat `*` as a wildcard in two-character color codes: `^*9` changes only the
+  background, `^9*` changes only the foreground, and `^**` is a no-op.  Bare
+  `^*` preserves the foreground and resets the background.
 - Add unit coverage for segment metadata, per-run segment records, row-box
   draw-op geometry and ink-box fallback, line padding values and segment row
   geometry, line padding live-refresh watching, font style overrides, height
@@ -119,6 +122,8 @@ internal and configuration APIs may still change between releases.
   defaults, explicit overrides surviving theme changes, face-backed format
   and background palette mapping, per-frame face resolution, direct
   `set-face-attribute` advice, and icon background luminance selection.
+- Add unit coverage for wildcard color-code parsing, layout style state, and
+  draw-op color state.
 
 * 0.34.2 - 2026-12-18
 
