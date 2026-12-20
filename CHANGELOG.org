@@ -70,6 +70,11 @@ internal and configuration APIs may still change between releases.
 - Track foreground style and font slot state across layout construction,
   including `^[`/`^]` push/pop, and select style-resolved font chains and
   pixel sizes per segment using the module style palette.
+- Add the `slothbar-popup` face (inheriting `slothbar-bar`) and menu faces
+  `slothbar-menu-item-selected`, `slothbar-menu-item-disabled`,
+  `slothbar-menu-separator`, `slothbar-menu-shortcut`, and
+  `slothbar-menu-indicator`.  Menu rendering resolves these faces with
+  popup-color blends as fallbacks, and theme changes redraw active popups.
 - Add unit coverage for segment metadata, per-run segment records, row-box
   draw-op geometry and ink-box fallback, line padding values and segment row
   geometry, line padding live-refresh watching, font style overrides, height
@@ -86,6 +91,9 @@ internal and configuration APIs may still change between releases.
   theme-change palette invalidation, palette-aware text draw ops, full face
   style resolution, style palette fallbacks, and cached bar/module style
   palettes.
+- Add unit coverage for popup and menu faces, explicit-only face attribute
+  resolution, popup color fallbacks, menu face fallbacks and overrides, and
+  active popup redraws on theme changes.
 
 * 0.34.2 - 2026-12-18
 

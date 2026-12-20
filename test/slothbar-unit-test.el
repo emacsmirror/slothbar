@@ -5886,5 +5886,180 @@
           (set 'xcb:Atom:_NET_WM_CM_S0 old-atom)
         (makunbound 'xcb:Atom:_NET_WM_CM_S0)))))
 
+(defface slothbar-unit-menu-explicit-face
+  '((t :foreground "#123456" :background "#654321"))
+  "Explicit test face for menu attribute resolution."
+  :group 'slothbar)
+
+(defface slothbar-unit-menu-ancestor-face
+  '((t :inherit slothbar-unit-menu-explicit-face))
+  "Inherited test face for menu attribute resolution."
+  :group 'slothbar)
+
+(ert-deftest slothbar-unit-color-face-explicit-attribute ()
+  "Explicit face attributes follow inheritance without default fallback."
+  (should (equal (slothbar-color-from-name "#123456")
+                 (slothbar-color-face-explicit-attribute
+                  'slothbar-unit-menu-explicit-face :foreground)))
+  (should (equal (slothbar-color-from-name "#654321")
+                 (slothbar-color-face-explicit-attribute
+                  'slothbar-unit-menu-ancestor-face :background)))
+  (should-not (slothbar-color-face-explicit-attribute
+               'slothbar-menu-item-selected :foreground))
+  (should-not (slothbar-color-face-explicit-attribute
+               'slothbar-menu-item-selected :background)))
+
+(ert-deftest slothbar-unit-popup-face-definitions ()
+  "Popup and menu faces exist and the popup face inherits the bar face."
+  (dolist (face '(slothbar-popup slothbar-menu-item-selected
+                  slothbar-menu-item-disabled slothbar-menu-separator
+                  slothbar-menu-shortcut slothbar-menu-indicator))
+    (should (facep face)))
+  (let ((inherit (face-attribute 'slothbar-popup :inherit)))
+    (should (or (eq 'slothbar-bar inherit)
+                (memq 'slothbar-bar
+                      (if (listp inherit) inherit (list inherit)))))))
+
+(ert-deftest slothbar-unit-popup-face-colors ()
+  "Popup colors resolve `slothbar-popup' with bar color fallbacks."
+  (let* ((fg (slothbar-color-from-name "#112233"))
+         (bg (slothbar-color-from-name "#445566"))
+         (style (slothbar-text-style-create :foreground fg :background bg)))
+    (cl-letf (((symbol-function 'slothbar-color-face-style)
+               (lambda (face &optional _frame)
+                 (should (eq 'slothbar-popup face))
+                 style)))
+      (should (equal fg (slothbar-popup--foreground-color)))
+      (should (equal bg (slothbar-popup--background-color)))))
+  (let ((style (slothbar-text-style-create))
+        (bar-fg (slothbar-color-from-name "#111111"))
+        (bar-bg (slothbar-color-from-name "#222222")))
+    (cl-letf (((symbol-function 'slothbar-color-face-style)
+               (lambda (&rest _) style))
+              ((symbol-function 'slothbar--foreground-color)
+               (lambda (&optional _frame) bar-fg))
+              ((symbol-function 'slothbar--background-color)
+               (lambda (&optional _frame) bar-bg)))
+      (should (equal bar-fg (slothbar-popup--foreground-color)))
+      (should (equal bar-bg (slothbar-popup--background-color))))))
+
+(defun slothbar-unit--menu-face-probe (explicit selected)
+  "Render a test menu using EXPLICIT resolver and SELECTED row index.
+Return a plist with :fg, :bg, :fills, :row-fills, and :texts."
+  (let* ((fg (slothbar-color-from-plist
+              '(:red #x1000 :green #x2000 :blue #x3000)))
+         (bg (slothbar-color-from-plist
+              '(:red #x4000 :green #x5000 :blue #x6000)))
+         (enabled (slothbar-dbusmenu-item--make
+                   :id 1 :label "Enabled" :visible t :enabled t))
+         (disabled (slothbar-dbusmenu-item--make
+                    :id 2 :label "Disabled" :visible t :enabled nil))
+         (rows (list
+                (slothbar-menu-row--make
+                 :item enabled :label "Enabled" :type "item"
+                 :y 0 :height 20 :indicator "✓" :indicator-x 4
+                 :label-x 20 :shortcut "Ctrl+E" :shortcut-x 80)
+                (slothbar-menu-row--make
+                 :item disabled :label "Disabled" :type "item"
+                 :y 20 :height 20 :label-x 20)
+                (slothbar-menu-row--make
+                 :label "" :type "separator" :y 40 :height 20)
+                (slothbar-menu-row--make
+                 :item enabled :label "Selected" :type "item"
+                 :y 60 :height 20 :label-x 20)))
+         (menu (slothbar-menu--make
+                :rows rows :width 100 :height 80 :selected selected))
+         (fills nil)
+         (row-fills nil)
+         (texts nil))
+    (cl-letf (((symbol-function 'slothbar-popup--background-color)
+               (lambda (&optional _frame) bg))
+              ((symbol-function 'slothbar-popup--foreground-color)
+               (lambda (&optional _frame) fg))
+              ((symbol-function 'slothbar-popup--background-alpha)
+               (lambda () 255))
+              ((symbol-function 'slothbar-color-face-explicit-attribute)
+               (lambda (face attribute &optional _frame _remapping)
+                 (funcall explicit face attribute)))
+              ((symbol-function 'slothbar-menu--fill)
+               (lambda (_frame _width _height color &optional _alpha)
+                 (push color fills)))
+              ((symbol-function 'slothbar-menu--fill-row)
+               (lambda (_frame _width _x _y _row-width _height color
+                              &optional _alpha)
+                 (push color row-fills)))
+              ((symbol-function 'slothbar-menu--render-label)
+               (lambda (_frame _width _height _x _y text color)
+                 (push (cons text color) texts))))
+      (slothbar-menu-render-frame menu))
+    (list :fg fg :bg bg
+          :fills (nreverse fills)
+          :row-fills (nreverse row-fills)
+          :texts (nreverse texts))))
+
+(ert-deftest slothbar-unit-menu-face-fallbacks ()
+  "Unspecified menu faces fall back to popup blends and foreground."
+  (let* ((probe (slothbar-unit--menu-face-probe (lambda (&rest _) nil) 3))
+         (fg (plist-get probe :fg))
+         (bg (plist-get probe :bg))
+         (texts (plist-get probe :texts)))
+    (should (equal (list bg) (plist-get probe :fills)))
+    (should (equal (list fg (slothbar-menu--mix-color fg bg 0.18))
+                   (plist-get probe :row-fills)))
+    (should (equal fg (cdr (assoc "Enabled" texts))))
+    (should (equal (slothbar-menu--mix-color fg bg 0.55)
+                   (cdr (assoc "Disabled" texts))))
+    (should (equal fg (cdr (assoc "✓" texts))))
+    (should (equal fg (cdr (assoc "Ctrl+E" texts))))
+    (should (equal fg (cdr (assoc "Selected" texts))))))
+
+(ert-deftest slothbar-unit-menu-face-overrides ()
+  "Menu faces override popup and blend fallbacks when attributes are set."
+  (let* ((selected-bg (slothbar-color-from-plist
+                       '(:red #x3000 :green #x3100 :blue #x3200)))
+         (selected-fg (slothbar-color-from-plist
+                       '(:red #x4000 :green #x4100 :blue #x4200)))
+         (disabled-fg (slothbar-color-from-plist
+                       '(:red #x5000 :green #x5100 :blue #x5200)))
+         (separator-fg (slothbar-color-from-plist
+                        '(:red #x6000 :green #x6100 :blue #x6200)))
+         (shortcut-fg (slothbar-color-from-plist
+                       '(:red #x7000 :green #x7100 :blue #x7200)))
+         (indicator-fg (slothbar-color-from-plist
+                        '(:red #x8000 :green #x8100 :blue #x8200)))
+         (explicit
+          (lambda (face attribute)
+            (pcase (list face attribute)
+              (`(slothbar-menu-item-selected :background) selected-bg)
+              (`(slothbar-menu-item-selected :foreground) selected-fg)
+              (`(slothbar-menu-item-disabled :foreground) disabled-fg)
+              (`(slothbar-menu-separator :foreground) separator-fg)
+              (`(slothbar-menu-shortcut :foreground) shortcut-fg)
+              (`(slothbar-menu-indicator :foreground) indicator-fg)
+              (_ nil))))
+         (probe (slothbar-unit--menu-face-probe explicit 3))
+         (texts (plist-get probe :texts)))
+    (should (equal (list separator-fg selected-bg)
+                   (plist-get probe :row-fills)))
+    (should (equal (plist-get probe :fg) (cdr (assoc "Enabled" texts))))
+    (should (equal disabled-fg (cdr (assoc "Disabled" texts))))
+    (should (equal shortcut-fg (cdr (assoc "Ctrl+E" texts))))
+    (should (equal indicator-fg (cdr (assoc "✓" texts))))
+    (should (equal selected-fg (cdr (assoc "Selected" texts))))))
+
+(ert-deftest slothbar-unit-popup-redraw-active ()
+  "Theme changes and popup redraws forward to active popup redraw hooks."
+  (let* ((redrawn nil)
+         (popup (slothbar-popup--make
+                 :redraw-function (lambda () (push 'popup redrawn))))
+         (slothbar-popup--active (list popup (slothbar-popup--make))))
+    (slothbar-popup--redraw-active)
+    (should (equal '(popup) redrawn))
+    (let ((slothbar--bars nil)
+          (slothbar--bar nil)
+          (slothbar--enabled nil))
+      (slothbar--on-theme-change nil))
+    (should (equal '(popup popup) redrawn))))
+
 (provide 'slothbar-unit-test)
 ;;; slothbar-unit-test.el ends here

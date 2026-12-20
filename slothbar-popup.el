@@ -18,6 +18,7 @@
 (require 'cl-lib)
 (require 'slothbar)
 (require 'slothbar-backend)
+(require 'slothbar-color)
 
 (cl-defstruct (slothbar-popup
                (:constructor slothbar-popup--make)
@@ -82,6 +83,38 @@ NEWVAL is the new opacity; OPERATION and WHERE filter for direct sets."
     (dolist (popup (copy-sequence slothbar-popup--active))
       (when-let* ((redraw (slothbar-popup-redraw-function popup)))
         (ignore-errors (funcall redraw))))))
+
+(defun slothbar-popup--face-style (&optional frame)
+  "Return the resolved `slothbar-popup' face style on FRAME."
+  (slothbar-color-face-style 'slothbar-popup frame))
+
+(defun slothbar-popup--background-color (&optional frame)
+  "Return the popup background color as a `slothbar-color-rgb'.
+Resolve the `slothbar-popup' face background on FRAME first, falling
+back to the bar background color."
+  (or (slothbar-text-style-background
+       (slothbar-popup--face-style frame))
+      (if frame
+          (slothbar--background-color frame)
+        (slothbar--background-color))
+      (slothbar-color-from-name "#000000")))
+
+(defun slothbar-popup--foreground-color (&optional frame)
+  "Return the popup foreground color as a `slothbar-color-rgb'.
+Resolve the `slothbar-popup' face foreground on FRAME first, falling
+back to the bar foreground color."
+  (or (slothbar-text-style-foreground
+       (slothbar-popup--face-style frame))
+      (if frame
+          (slothbar--foreground-color frame)
+        (slothbar--foreground-color))
+      (slothbar-color-from-name "#ffffff")))
+
+(defun slothbar-popup--redraw-active ()
+  "Redraw every active popup that has a redraw function."
+  (dolist (popup (copy-sequence slothbar-popup--active))
+    (when-let* ((redraw (slothbar-popup-redraw-function popup)))
+      (ignore-errors (funcall redraw)))))
 
 (add-variable-watcher 'slothbar-popup-background-opacity
                       #'slothbar-popup--watch-background-opacity)

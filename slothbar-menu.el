@@ -487,39 +487,73 @@ the text dimensions.  ROW-X and ROW-Y are the text origin."
                    (aref data src) (aref data (1+ src)) (aref data (+ src 2))
                    alpha))))))))))
 
+(defun slothbar-menu--face-attribute (face attribute fallback)
+  "Return FACE's explicit color ATTRIBUTE, or FALLBACK when unspecified."
+  (or (slothbar-color-face-explicit-attribute face attribute)
+      fallback))
+
 (defun slothbar-menu-render-frame (menu)
-  "Render MENU to a logical RGBA frame string."
+  "Render MENU to a logical RGBA frame string.
+Colors resolve from the `slothbar-popup' face and menu item faces, with
+blends of the popup colors as fallbacks when those faces leave an
+attribute unspecified."
   (let* ((width (max 1 (round (slothbar-menu-width menu))))
          (height (max 1 (round (slothbar-menu-height menu))))
          (frame (make-string (* width height 4) 0))
-         (background (or (slothbar--background-color)
-                         (slothbar-color-from-name "#000000")))
-         (foreground (or (slothbar--foreground-color)
-                         (slothbar-color-from-name "#ffffff")))
-         (background-alpha (slothbar-popup--background-alpha)))
+         (background (slothbar-popup--background-color))
+         (foreground (slothbar-popup--foreground-color))
+         (background-alpha (slothbar-popup--background-alpha))
+         (selected-background
+          (slothbar-menu--face-attribute
+           'slothbar-menu-item-selected :background
+           (slothbar-menu--mix-color foreground background 0.18)))
+         (selected-foreground
+          (slothbar-color-face-explicit-attribute
+           'slothbar-menu-item-selected :foreground))
+         (disabled-foreground
+          (slothbar-menu--face-attribute
+           'slothbar-menu-item-disabled :foreground
+           (slothbar-menu--mix-color foreground background 0.55)))
+         (separator-color
+          (slothbar-menu--face-attribute
+           'slothbar-menu-separator :foreground foreground))
+         (shortcut-foreground
+          (slothbar-color-face-explicit-attribute
+           'slothbar-menu-shortcut :foreground))
+         (indicator-foreground
+          (slothbar-color-face-explicit-attribute
+           'slothbar-menu-indicator :foreground)))
     (slothbar-menu--fill frame width height background background-alpha)
     (let ((index 0))
       (dolist (row (slothbar-menu-rows menu))
-        (let ((row-y (slothbar-menu-row-y row))
-              (row-height (slothbar-menu-row-height row)))
-          (when (and (slothbar-menu-selected menu)
-                     (= index (slothbar-menu-selected menu)))
+        (let* ((row-y (slothbar-menu-row-y row))
+               (row-height (slothbar-menu-row-height row))
+               (selected-row
+                (and (slothbar-menu-selected menu)
+                     (= index (slothbar-menu-selected menu))))
+               (row-selected-foreground
+                (and selected-row selected-foreground)))
+          (when selected-row
             (slothbar-menu--fill-row
              frame width 0 row-y width row-height
-             (slothbar-menu--mix-color foreground background 0.18)))
+             selected-background))
           (if (equal "separator" (slothbar-menu-row-type row))
               (slothbar-menu--fill-row
                frame width slothbar-menu-padding
                (+ row-y (max 0 (1- (/ row-height 2))))
-               (max 1 (- width (* 2 slothbar-menu-padding))) 1 foreground)
-            (let ((color
-                   (if (or (equal "back" (slothbar-menu-row-type row))
-                           (slothbar-menu--item-enabled-p
-                            (slothbar-menu-row-item row)))
-                       foreground
-                     (slothbar-menu--mix-color foreground background 0.55)))
-                  (indicator (slothbar-menu-row-indicator row))
-                  (shortcut (slothbar-menu-row-shortcut row)))
+               (max 1 (- width (* 2 slothbar-menu-padding))) 1
+               separator-color)
+            (let* ((enabled (or (equal "back" (slothbar-menu-row-type row))
+                                (slothbar-menu--item-enabled-p
+                                 (slothbar-menu-row-item row))))
+                   (color (if enabled foreground disabled-foreground))
+                   (label-color (or row-selected-foreground color))
+                   (indicator-color (or row-selected-foreground
+                                        indicator-foreground color))
+                   (shortcut-color (or row-selected-foreground
+                                       shortcut-foreground color))
+                   (indicator (slothbar-menu-row-indicator row))
+                   (shortcut (slothbar-menu-row-shortcut row)))
               (if-let* ((icon (slothbar-menu-row-icon row)))
                   (slothbar-menu--blend-image
                    frame width height
@@ -531,16 +565,16 @@ the text dimensions.  ROW-X and ROW-Y are the text origin."
                   (slothbar-menu--render-label
                    frame width height
                    (slothbar-menu-row-indicator-x row) row-y
-                   indicator color)))
+                   indicator indicator-color)))
               (when shortcut
                 (slothbar-menu--render-label
                  frame width height
                  (slothbar-menu-row-shortcut-x row) row-y
-                 shortcut color))
+                 shortcut shortcut-color))
               (slothbar-menu--render-label
                frame width height
                (slothbar-menu-row-label-x row) row-y
-               (slothbar-menu-row-label row) color))))
+               (slothbar-menu-row-label row) label-color))))
         (setq index (1+ index))))
     frame))
 

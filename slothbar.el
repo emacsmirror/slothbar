@@ -790,7 +790,9 @@ Remap colors in every bar and refresh the display."
      0 nil
      (lambda ()
        (slothbar--refresh t)
-       (slothbar-refresh-modules)))))
+       (slothbar-refresh-modules))))
+  (when (fboundp 'slothbar-popup--redraw-active)
+    (slothbar-popup--redraw-active)))
 
 (defvar slothbar--reported-module-failures (make-hash-table :test 'eq)
   "Modules whose failures have already been reported in this run.")

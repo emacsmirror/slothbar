@@ -174,6 +174,47 @@
   "Face for tooltip backgrounds in the slothbar background palette."
   :group 'slothbar)
 
+(defface slothbar-popup
+  '((t :inherit slothbar-bar))
+  "Base face for slothbar popups, menus, and calendars.
+The face foreground colors popup text and the background fills popup
+surfaces unless a more specific popup face overrides it."
+  :group 'slothbar)
+
+(defface slothbar-menu-item-selected
+  '((t))
+  "Face for the selected row in a slothbar menu.
+An explicit `:background' fills the selected row.  An explicit `:foreground'
+overrides the row's text color.  Unspecified attributes fall back to the
+default selected-row blend."
+  :group 'slothbar)
+
+(defface slothbar-menu-item-disabled
+  '((t))
+  "Face for disabled items in a slothbar menu.
+An explicit `:foreground' overrides the disabled item text color.  When
+unspecified, a blend of the popup foreground and background is used."
+  :group 'slothbar)
+
+(defface slothbar-menu-separator
+  '((t))
+  "Face for separators in a slothbar menu.
+An explicit `:foreground' colors the separator line.  Otherwise the popup
+foreground color is used."
+  :group 'slothbar)
+
+(defface slothbar-menu-shortcut
+  '((t))
+  "Face for shortcut labels in a slothbar menu.
+An explicit `:foreground' overrides the shortcut text color."
+  :group 'slothbar)
+
+(defface slothbar-menu-indicator
+  '((t))
+  "Face for check and radio indicators in a slothbar menu.
+An explicit `:foreground' overrides the indicator text color."
+  :group 'slothbar)
+
 ;;; colors
 
 (cl-defstruct
@@ -256,11 +297,12 @@ boolean face attributes such as `:inverse-video' and `:underline'."
        (or allow-nil value)))
 
 (defun slothbar-color--attribute-inherited
-    (face attribute frame remapping allow-nil seen)
+    (face attribute frame remapping allow-nil seen &optional no-default)
   "Return FACE's ATTRIBUTE, following `:inherit' and `default'.
 FRAME selects the face context.  REMAPPING is an optional face-remapping
 alist applied to faces in the inheritance chain.  ALLOW-NIL non-nil treats
-nil as specified.  SEEN avoids inheritance cycles.  Return
+nil as specified.  SEEN avoids inheritance cycles.  NO-DEFAULT non-nil
+skips the implicit fallback to the `default' face.  Return
 `slothbar-color--attribute-unspecified' when the attribute is not set."
   (let ((face (if remapping
                   (slothbar-color--remap-spec face remapping)
@@ -286,8 +328,10 @@ nil as specified.  SEEN avoids inheritance cycles.  Return
                            (facep parent))
                   (setq resolved
                         (slothbar-color--attribute-inherited
-                         parent attribute frame remapping allow-nil seen))))
+                         parent attribute frame remapping allow-nil seen
+                         no-default))))
               (when (and (eq resolved slothbar-color--attribute-unspecified)
+                         (not no-default)
                          (not (eq face 'default)))
                 (setq resolved
                       (slothbar-color--attribute-inherited
@@ -365,6 +409,25 @@ unspecified or cannot be resolved to a color."
      ((and spec (symbolp spec) (facep spec))
       (let ((value (slothbar-color--attribute-inherited
                     spec attribute frame remapping nil nil)))
+        (when (stringp value)
+          (slothbar-color-from-name value))))
+     ((null spec) nil)
+     ((and (symbolp spec) (eq spec face)) nil)
+     (t (slothbar-color-resolve spec attribute frame remapping)))))
+
+(defun slothbar-color-face-explicit-attribute
+    (face attribute &optional frame remapping)
+  "Return FACE's explicit color ATTRIBUTE on FRAME as `slothbar-color-rgb'.
+Unlike `slothbar-color-face-attribute', do not fall back to the `default'
+face.  Attributes are still resolved through `:inherit' and REMAPPING.
+Return nil when the face does not specify ATTRIBUTE."
+  (let ((spec (if remapping
+                  (slothbar-color--remap-spec face remapping)
+                face)))
+    (cond
+     ((and spec (symbolp spec) (facep spec))
+      (let ((value (slothbar-color--attribute-inherited
+                    spec attribute frame remapping nil nil t)))
         (when (stringp value)
           (slothbar-color-from-name value))))
      ((null spec) nil)
