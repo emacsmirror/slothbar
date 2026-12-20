@@ -109,13 +109,16 @@ FIDX is the index into `slothbar-color-map-fg'."
     l))
 
 (defun slothbar-module--create-layout-from-fonts
-    (text fonts px x &optional user-data y-offset)
-  "Create a `fontsloth-layout' for TEXT using FONTS at PX and offset X.
-The first font is primary; later fonts are per-character fallbacks.
+    (text primary font-paths px x &optional user-data y-offset)
+  "Create a `fontsloth-layout' for TEXT using PRIMARY at PX and offset X.
+FONT-PATHS is the font chain; its first element should match PRIMARY
+and later elements are per-character fallbacks.  Entries may be font
+objects or font specs loaded lazily by `fontsloth-layout-append'.
 USER-DATA defaults to t and Y-OFFSET to zero."
-  (when-let* ((fonts (delq nil fonts))
-              (primary (car fonts)))
-    (let ((layout (fontsloth-layout-create)))
+  (when-let* ((font-paths (delq nil font-paths))
+              (primary primary))
+    (let ((layout (fontsloth-layout-create))
+          (fonts (cons primary (cdr font-paths))))
       (fontsloth-layout-reset
        layout
        (fontsloth-layout-settings-create
@@ -155,14 +158,12 @@ scaled line metrics, row top, and row height."
                         (font-paths (slothbar-font--style-chain fidx style)))
                    (if font-paths
                        (let* ((txt (format-spec part spec 'ignore))
-                              (fonts (delq nil (mapcar #'fontsloth-load-font
-                                                       font-paths)))
-                              (primary (car fonts))
+                              (primary (fontsloth-load-font (car font-paths)))
                               (px (slothbar-font--style-px fidx style))
                               (y-offset (aref slothbar-font-y-delta fidx))
-                              (l (and fonts
-                                      (slothbar-module--create-layout-from-fonts
-                                       txt fonts px prev-x font-paths y-offset))))
+                              (l (slothbar-module--create-layout-from-fonts
+                                  txt primary font-paths px prev-x
+                                  font-paths y-offset)))
                          (when l (push l ls))
                          (if (and l primary)
                              (list (slothbar-module--layout-segment

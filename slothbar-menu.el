@@ -152,14 +152,14 @@ Do this only when OPER eq \='set and WHERE is nil."
   "Return TEXT's rendered width in the menu font chain."
   (when-let* ((fonts (slothbar-menu--fonts)))
     (let ((layout (slothbar-module--create-layout-from-fonts
-                   (or text "") fonts (slothbar-menu--px) 0)))
+                   (or text "") (car fonts) fonts (slothbar-menu--px) 0)))
       (if layout (round (fontsloth-layout-current-pos layout)) 0))))
 
 (defun slothbar-menu--text-height (text)
   "Return the rendered height of TEXT in the menu font chain."
   (when-let* ((fonts (slothbar-menu--fonts)))
     (let ((layout (slothbar-module--create-layout-from-fonts
-                   (or text "") fonts (slothbar-menu--px) 0))
+                   (or text "") (car fonts) fonts (slothbar-menu--px) 0))
           (height 0))
       (when layout
         (dolist (pos (fontsloth-layout-output layout))
@@ -445,7 +445,7 @@ WIDTH and HEIGHT are frame dimensions used for clipping; they are not
 the text dimensions.  ROW-X and ROW-Y are the text origin."
   (when-let* ((fonts (slothbar-menu--fonts))
               (layout (slothbar-module--create-layout-from-fonts
-                       text fonts (slothbar-menu--px) row-x)))
+                       text (car fonts) fonts (slothbar-menu--px) row-x)))
     (dolist (pos (fontsloth-layout-output layout))
       (when (fontsloth-layout-glyph-position-p pos)
         (pcase-let* (((cl-struct fontsloth-layout-glyph-position
