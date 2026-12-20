@@ -627,9 +627,9 @@ attribute unspecified."
                             (slothbar-dbusmenu-service dbusmenu)
                             (slothbar-dbusmenu-path dbusmenu)
                             (slothbar-dbusmenu-item-id root))
-      (ignore-errors
+      (condition-case nil (progn
         (slothbar-dbusmenu-close
-         dbusmenu (slothbar-dbusmenu-item-id root)))))
+         dbusmenu (slothbar-dbusmenu-item-id root))) (error nil))))
   (slothbar-menu--hide menu))
 
 (defun slothbar-menu-active-p ()

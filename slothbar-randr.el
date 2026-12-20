@@ -171,12 +171,12 @@ This is adapted from the EXWM RandR module."
              (slothbar-backend-xcb-p slothbar--backend)
              (slothbar-xcb-connection)
              (slothbar-xcb-root-window-id))
-    (ignore-errors
+    (condition-case nil (progn
       (xcb:+request (slothbar-xcb-connection)
           (make-instance 'xcb:randr:SelectInput
                          :window (slothbar-xcb-root-window-id)
                          :enable 0))
-      (xcb:flush (slothbar-xcb-connection))))
+      (xcb:flush (slothbar-xcb-connection))) (error nil)))
   (setq slothbar-randr--last-timestamp 0
         slothbar-randr--prev-screen-change-seqnum nil
         slothbar-randr--compatibility-mode nil))

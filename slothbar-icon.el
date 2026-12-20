@@ -21,10 +21,10 @@
 (require 'slothbar-color)
 (require 'slothbar-log)
 
-(declare-function umbra-png-read "umbra-png" (path))
-(declare-function umbra-pixmap-width "umbra-pixmap" (pixmap))
-(declare-function umbra-pixmap-height "umbra-pixmap" (pixmap))
-(declare-function umbra-pixmap-demultiplied-data "umbra-pixmap" (pixmap))
+(declare-function umbra-png-read "ext:umbra-png" (path) t)
+(declare-function umbra-pixmap-width "ext:umbra-pixmap" (pixmap) t)
+(declare-function umbra-pixmap-height "ext:umbra-pixmap" (pixmap) t)
+(declare-function umbra-pixmap-demultiplied-data "ext:umbra-pixmap" (pixmap) t)
 
 (defcustom slothbar-icon-svg-rasterizer "rsvg-convert"
   "Optional executable used to rasterize SVG icons."
@@ -236,7 +236,7 @@ The ICON-DIRS are expected to be in `slothbar-icon--icon-dirs-<'
 order.  The resulting heights extracted from paths are numeric."
   (cl-remove-if
    #'null
-   (mapcar #'(lambda (path)
+   (mapcar (lambda (path)
                (when (string-match slothbar-icon--fixed-re path)
                  `(,(string-to-number (match-string 1 path)) . ,path)))
            icon-dirs)))
@@ -254,7 +254,7 @@ ICON-DIRS."
                 icon-file (expand-file-name at-path theme-dir)))))
     (if (numberp height)
         (let* ((sym-paths (cl-remove-if-not
-                           #'(lambda (p)
+                           (lambda (p)
                                (string-match slothbar-icon--scalable-re p))
                            icon-dirs))
                (sorted-paths (slothbar-icon--paths-by-height icon-dirs)))
@@ -317,7 +317,7 @@ is not set."
                                   base t (concat "^" (regexp-quote pref) "$"))))))
     (sort dirs
           :key #'file-name-base
-          :lessp #'(lambda (a b)
+          :lessp (lambda (a b)
                      (< (or (cl-position a themes :test #'equal)
                             most-positive-fixnum)
                         (or (cl-position b themes :test #'equal)

@@ -64,13 +64,6 @@
 (require 'slothbar-render-xcb)
 (require 'slothbar-popup)
 
-(declare-function slothbar-popup--at-surface "slothbar-popup" (backend surface))
-(declare-function slothbar-popup-dispatch-motion "slothbar-popup" (backend surface x y))
-(declare-function slothbar-popup-dispatch-button "slothbar-popup" (backend surface x y button))
-(declare-function slothbar-popup-state "slothbar-popup" (popup))
-(declare-function slothbar-popup-done-function "slothbar-popup" (popup))
-(declare-function slothbar-popup-destroy "slothbar-popup" (popup))
-
 (defgroup slothbar-backend-xcb nil
   "X11/xcb backend options."
   :group 'slothbar)
@@ -209,35 +202,35 @@ the bar falls back to an opaque root-depth window and background."
   (let ((connection (slothbar-backend-xcb-connection backend))
         (root (slothbar-backend-xcb--root-window-id backend)))
     (when (and connection root)
-      (let ((active (ignore-errors
+      (let ((active (condition-case nil (progn
                       (slot-value
                        (xcb:+request-unchecked+reply
                            connection
                          (make-instance 'xcb:ewmh:get-_NET_ACTIVE_WINDOW
                                         :window root))
-                       'value))))
+                       'value)) (error nil))))
         (when (and active (/= active 0))
           (let* ((title
-                  (or (ignore-errors
+                  (or (condition-case nil (progn
                         (slot-value
                          (xcb:+request-unchecked+reply
                              connection
                            (make-instance 'xcb:ewmh:get-_NET_WM_NAME
                                           :window active))
-                         'value))
-                      (ignore-errors
+                         'value)) (error nil))
+                      (condition-case nil (progn
                         (slot-value
                          (xcb:+request-unchecked+reply
                              connection
                            (make-instance 'xcb:icccm:get-WM_NAME
                                           :window active))
-                         'value))))
+                         'value)) (error nil))))
                  (class-reply
-                  (ignore-errors
+                  (condition-case nil (progn
                     (xcb:+request-unchecked+reply
                         connection
                       (make-instance 'xcb:icccm:get-WM_CLASS
-                                     :window active))))
+                                     :window active))) (error nil)))
                  (app-id (or (and class-reply
                                   (slot-value class-reply 'class-name))
                              (and class-reply
@@ -293,11 +286,11 @@ the backend's root window selection."
     (let ((atom (and (boundp 'xcb:Atom:_NET_WM_CM_S0)
                      (symbol-value 'xcb:Atom:_NET_WM_CM_S0))))
       (when (and atom (> atom 0))
-        (let ((reply (ignore-errors
+        (let ((reply (condition-case nil (progn
                        (xcb:+request-unchecked+reply
                            connection
                          (make-instance 'xcb:GetSelectionOwner
-                                        :selection atom)))))
+                                        :selection atom))) (error nil))))
           (and reply (> (slot-value reply 'owner) 0)))))))
 
 (defun slothbar-backend-xcb--set-argb-window-background (backend surface bar)
@@ -1016,9 +1009,9 @@ This is done in the xcb BACKEND."
          (bar-x (plist-get geom :x))
          (bar-y (plist-get geom :y))
          (bottom (plist-get geom :bottom))
-         (display-geom (ignore-errors
+         (display-geom (condition-case nil (progn
                          (slothbar--find-display-geometry
-                          (slothbar-output bar))))
+                          (slothbar-output bar))) (error nil)))
          (mon-x (or (alist-get 'x-offset display-geom) 0))
          (mon-y (or (alist-get 'y-offset display-geom) 0))
          (mon-width (or (alist-get 'width display-geom) 0))

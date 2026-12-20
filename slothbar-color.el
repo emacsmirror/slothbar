@@ -357,16 +357,16 @@ skips the implicit fallback to the `default' face.  Return
                 face)))
     (if (and face (symbolp face) (facep face) (not (memq face seen)))
         (let* ((seen (cons face seen))
-               (value (ignore-errors
+               (value (condition-case nil (progn
                         (if frame
                             (face-attribute face attribute frame)
-                          (face-attribute face attribute)))))
+                          (face-attribute face attribute))) (error nil))))
           (if (slothbar-color--face-attribute-specified-p value allow-nil)
               value
-            (let ((inherit (ignore-errors
+            (let ((inherit (condition-case nil (progn
                              (if frame
                                  (face-attribute face :inherit frame)
-                               (face-attribute face :inherit))))
+                               (face-attribute face :inherit))) (error nil)))
                   (resolved slothbar-color--attribute-unspecified))
               (dolist (parent (cond ((null inherit) nil)
                                     ((symbolp inherit) (list inherit))

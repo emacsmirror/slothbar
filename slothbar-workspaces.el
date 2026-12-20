@@ -194,9 +194,9 @@ Return non-nil when an activation request was sent."
 (defun slothbar-workspaces--activate-exwm (index)
   "Switch EXWM to workspace INDEX when EXWM is active."
   (when (and (boundp 'exwm--connection)
-             exwm--connection
+             (symbol-value 'exwm--connection)
              (fboundp 'exwm-workspace-switch-create))
-    (exwm-workspace-switch-create index)
+    (funcall (symbol-function 'exwm-workspace-switch-create) index)
     t))
 
 (defun slothbar-workspaces--activate-ewmh (index)
@@ -328,24 +328,24 @@ Return non-nil when an activation request was sent."
 
 ;;; Begin slothbar-workspaces-generate-list-fn implementations
 
-(declare-function shorten-strings "shorten" (lst))
+(declare-function shorten-strings "ext:shorten" (lst) t)
 
 ;;; ext-workspace (Wayland)
 
-(declare-function elwl-workspace-manager-groups "elwl-workspace" (manager))
-(declare-function elwl-workspace-manager-workspaces "elwl-workspace" (manager))
-(declare-function elwl-workspace-group-workspaces "elwl-workspace" (group))
-(declare-function elwl-workspace-group-outputs "elwl-workspace" (group))
-(declare-function elwl-workspace-hidden-p "elwl-workspace" (workspace))
-(declare-function elwl-workspace-active-p "elwl-workspace" (workspace))
-(declare-function elwl-workspace-urgent-p "elwl-workspace" (workspace))
-(declare-function elwl-workspace-name "elwl-workspace" (workspace))
-(declare-function elwl-workspace-id "elwl-workspace" (workspace))
-(declare-function elwl-workspace-coordinates "elwl-workspace" (workspace))
-(declare-function elwl-workspace-capabilities "elwl-workspace" (workspace))
-(declare-function elwl-workspace-activate "elwl-workspace" (workspace))
-(declare-function elwl-workspace-manager-commit "elwl-workspace" (manager))
-(declare-function exwm-workspace-switch-create "exwm-workspace" (index))
+(declare-function elwl-workspace-manager-groups "ext:elwl-workspace" (manager) t)
+(declare-function elwl-workspace-manager-workspaces "ext:elwl-workspace" (manager) t)
+(declare-function elwl-workspace-group-workspaces "ext:elwl-workspace" (group) t)
+(declare-function elwl-workspace-group-outputs "ext:elwl-workspace" (group) t)
+(declare-function elwl-workspace-hidden-p "ext:elwl-workspace" (workspace) t)
+(declare-function elwl-workspace-active-p "ext:elwl-workspace" (workspace) t)
+(declare-function elwl-workspace-urgent-p "ext:elwl-workspace" (workspace) t)
+(declare-function elwl-workspace-name "ext:elwl-workspace" (workspace) t)
+(declare-function elwl-workspace-id "ext:elwl-workspace" (workspace) t)
+(declare-function elwl-workspace-coordinates "ext:elwl-workspace" (workspace) t)
+(declare-function elwl-workspace-capabilities "ext:elwl-workspace" (workspace) t)
+(declare-function elwl-workspace-activate "ext:elwl-workspace" (workspace) t)
+(declare-function elwl-workspace-manager-commit "ext:elwl-workspace" (manager) t)
+(declare-function exwm-workspace-switch-create "ext:exwm-workspace" (index) t)
 
 (defun slothbar-workspaces--ext-workspace-status (active urgent)
   "Return a workspaces status list for ext-workspace flags.
@@ -522,8 +522,6 @@ This will refresh any instances of the module when a relevant variable changes."
 
 ;;; EXWM
 
-(defvar exwm-workspace--list)
-
 (defun slothbar-workspaces--shorten-frame-buffer-names-exwm ()
   "Return an alist mapping EXWM frame buffer names to shortened names.
 
@@ -532,10 +530,8 @@ If shorten is not available, return nil."
     (shorten-strings
      (mapcar (lambda (frame)
                (buffer-name (car (buffer-list frame))))
-             exwm-workspace--list))))
-
-(declare-function exwm-workspace--count "exwm-workspace")
-(declare-function exwm-workspace--position "exwm-workspace" (frame))
+             (and (boundp 'exwm-workspace--list)
+                  (symbol-value 'exwm-workspace--list))))))
 
 (defcustom slothbar-workspaces-exwm-shorten-names t
   "Non-nil to display shortened buffer names or nil for numbers.
@@ -565,30 +561,32 @@ NEW."
 (add-variable-watcher 'slothbar-workspaces-exwm-add-change-functions
                       'slothbar-workspaces--watch-exwm-add-change-functions)
 
-(defvar exwm--id-buffer-alist)
-(defvar exwm--frame)
-(defvar exwm-workspace--current)
-
 (defun slothbar-workspaces-generate-list-fn-exwm ()
   "Implement `slothbar-workspaces-generate-list-fn' for EXWM.
 
 If the shorten library is available (from circe), the displayed names
 are shortened buffer names.  Otherwise, names are the workspace numbers."
-  (let ((not-empty (make-vector (exwm-workspace--count) nil))
-        (shorts (slothbar-workspaces--shorten-frame-buffer-names-exwm)))
-    (dolist (i exwm--id-buffer-alist)
+  (let* ((position (symbol-function 'exwm-workspace--position))
+         (not-empty
+          (make-vector
+           (funcall (symbol-function 'exwm-workspace--count)) nil))
+         (shorts (slothbar-workspaces--shorten-frame-buffer-names-exwm)))
+    (dolist (i (and (boundp 'exwm--id-buffer-alist)
+                    (symbol-value 'exwm--id-buffer-alist)))
       (with-current-buffer (cdr i)
-        (when exwm--frame
-          (setf (aref not-empty
-                      (exwm-workspace--position exwm--frame))
-                t))))
-    (cl-loop for frame in exwm-workspace--list
-             for pos = (exwm-workspace--position frame)
+        (let ((frame (and (boundp 'exwm--frame)
+                          (symbol-value 'exwm--frame))))
+          (when frame
+            (setf (aref not-empty
+                        (funcall position frame))
+                  t)))))
+    (cl-loop for frame in (symbol-value 'exwm-workspace--list)
+             for pos = (funcall position frame)
              for sn = (map-elt shorts (buffer-name (car (buffer-list frame))))
              collect
              `(,(or (and slothbar-workspaces-exwm-shorten-names sn)
                     (number-to-string pos))
-               (,@(when (eq exwm-workspace--current frame)
+               (,@(when (eq (symbol-value 'exwm-workspace--current) frame)
                     '(:current))
                 ,@(when (aref not-empty pos)
                     '(:window))
@@ -608,13 +606,11 @@ Remove chnage functions when ADD? is non-nil."
     (remove-hook 'window-buffer-change-functions
                  #'slothbar-workspaces--refresh-hook-fn)))
 
-(defvar exwm--connection)
-
 (defun slothbar-workspaces-setup-defaults-exwm ()
   "Configure slothbar-workspaces to display EXWM workspaces."
   (when (and (not slothbar-ewmh-mode)
              (boundp 'exwm--connection)
-             exwm--connection)
+             (symbol-value 'exwm--connection))
     (when (and slothbar-workspaces-exwm-shorten-names
                (locate-library "shorten"))
       (require 'shorten))
@@ -809,7 +805,7 @@ Note that the xmonad config must send dbus events.  See the
     'ewmh)
    ((and (locate-library "exwm")
          (boundp 'exwm--connection)
-         exwm--connection)
+         (symbol-value 'exwm--connection))
     'exwm)
    ((and (executable-find "herbstclient")
          (equal "herbstluftwm" (getenv "DESKTOP_SESSION")))

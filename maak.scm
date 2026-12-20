@@ -35,6 +35,29 @@
   "Build and load the X-capable slothbar MELPA package in a Guix container."
   ($ '("bash scripts/melpa-test.sh")))
 
+(define melpazoid-recipe
+  "(slothbar :fetcher codeberg :repo \"agnes-li/slothbar\")")
+
+(define (melpazoid)
+  "Run melpazoid against the fontsloth MELPA recipe from this checkout.
+Requires a melpazoid checkout at ../melpazoid (override with MELPAZOID_DIR)
+and a working Docker daemon.  The container build can fail transiently.
+Set MELPAZOID_RECIPE to override the recipe, and WARN_IS_ERROR=true to make
+warnings fail the run."
+  (let* ((dir (or (getenv "MELPAZOID_DIR") "../melpazoid"))
+         (recipe (or (getenv "MELPAZOID_RECIPE") melpazoid-recipe))
+         (local-repo (or (getenv "LOCAL_REPO") (getcwd)))
+         (exist-ok (or (getenv "EXIST_OK") "true"))
+         (warn-is-error (or (getenv "WARN_IS_ERROR") "false")))
+    (unless (file-exists? (string-append dir "/melpazoid/melpazoid.py"))
+      (error "melpazoid checkout not found at ~a; set MELPAZOID_DIR" dir))
+    (with-env-vars `(("RECIPE" . ,recipe)
+                     ("LOCAL_REPO" . ,local-repo)
+                     ("EXIST_OK" . ,exist-ok)
+                     ("WARN_IS_ERROR" . ,warn-is-error))
+      (lambda ()
+        ($ (list (format #f "make -C ~a" (shell-quote dir))))))))
+
 ;; Run the live xcb backend smoke test under headless sway + Xwayland.
 ;; Override EMACS or SLOTHBAR_FONTSLOTH_DIR in the environment as needed.
 (define (test-xwayland)

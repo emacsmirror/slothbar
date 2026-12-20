@@ -129,7 +129,7 @@ ALPHA 16 bit alpha value"
                   :red red :green green :blue blue :alpha alpha))
 
 (defun slothbar-render-color->xcb (color)
-  "Return an `xcb:render:COLOR' for COLOR, a `slothbar-color-rgb'.
+  "Return the symbol `xcb:render:COLOR' for COLOR, a `slothbar-color-rgb'.
 Return nil when COLOR is nil."
   (when color
     (slothbar-render-create-color
@@ -165,7 +165,7 @@ Return nil when COLOR is nil."
               (/ (* blue alpha) 255)))))
 
 (defun slothbar-render-color->premultiplied-xcb (color &optional opacity)
-  "Return a premultiplied `xcb:render:COLOR' for COLOR.
+  "Return the premultiplied symbol `xcb:render:COLOR' for COLOR.
 OPACITY scales COLOR's alpha and is clamped to 0.0..1.0.
 Return nil when COLOR is nil."
   (when color

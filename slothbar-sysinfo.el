@@ -562,7 +562,9 @@ A nil interval means read once per state."
 
 (defun slothbar-sysinfo--read-disk (_state _now)
   "Read filesystem usage for `slothbar-sysinfo-disk-path'."
-  (let* ((info (ignore-errors (file-system-info slothbar-sysinfo-disk-path)))
+  (let* ((info (condition-case nil
+                   (progn (file-system-info slothbar-sysinfo-disk-path))
+                 (error nil)))
          (total (nth 0 info))
          (free (nth 1 info))
          (used (and total free (max 0 (- total free)))))
@@ -598,8 +600,10 @@ A nil interval means read once per state."
         (puthash interface (cons now stats)
                  (slothbar-sysinfo-state-net-previous state))
         `((:net-interface . ,interface)
-          (:net-ip . ,(ignore-errors
-                        (nth 0 (network-interface-info interface))))
+          (:net-ip . ,(condition-case nil
+                          (progn
+                            (nth 0 (network-interface-info interface)))
+                        (error nil)))
           (:net-down . ,down)
           (:net-up . ,up))))))
 
@@ -618,15 +622,15 @@ A nil interval means read once per state."
 
 (defun slothbar-sysinfo--read-process (_state _now)
   "Read process and optionally thread counts."
-  (let* ((pids (ignore-errors
-                 (directory-files "/proc" nil "\\`[0-9]+\\'" t)))
+  (let* ((pids (condition-case nil (progn
+                 (directory-files "/proc" nil "\\`[0-9]+\\'" t)) (error nil)))
          (threads (when slothbar-sysinfo-count-threads
                     (cl-loop for pid in pids
                              sum (length
-                                  (ignore-errors
+                                  (condition-case nil (progn
                                     (directory-files
                                      (expand-file-name pid "/proc")
-                                     nil "\\`[0-9]+\\'" t)))))))
+                                     nil "\\`[0-9]+\\'" t)) (error nil)))))))
     `((:process-count . ,(and pids (length pids)))
       (:thread-count . ,threads))))
 
@@ -640,13 +644,15 @@ A nil interval means read once per state."
 
 (defun slothbar-sysinfo--read-thermal (_state _now)
   "Read the first available temperature and fan speed."
-  (let* ((zones (ignore-errors
+  (let* ((zones (condition-case nil (progn
                   (directory-files "/sys/class/thermal" t
-                                   "\\`thermal_zone[0-9]+\\'" t)))
+                                   "\\`thermal_zone[0-9]+\\'" t)) (error nil)))
          (temperature (car (delq nil (mapcar #'slothbar-sysinfo--read-temperature
                                               zones))))
-         (fans (ignore-errors
-                 (file-expand-wildcards "/sys/class/hwmon/hwmon*/fan1_input")))
+         (fans (condition-case nil
+                   (progn
+                     (file-expand-wildcards "/sys/class/hwmon/hwmon*/fan1_input"))
+                 (error nil)))
          (fan (car (delq nil
                          (mapcar (lambda (path)
                                    (let ((text (slothbar-sysinfo--read-file path)))
@@ -660,9 +666,9 @@ A nil interval means read once per state."
 
 (defun slothbar-sysinfo--read-power (_state _now)
   "Read battery percentage and state."
-  (let* ((batteries (ignore-errors
+  (let* ((batteries (condition-case nil (progn
                       (directory-files "/sys/class/power_supply" t
-                                       "\\`BAT" t)))
+                                       "\\`BAT" t)) (error nil)))
          (battery (car batteries))
          (capacity (and battery
                         (slothbar-sysinfo--read-file

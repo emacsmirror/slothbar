@@ -136,7 +136,7 @@
 (defun slothbar-dbusmenu-unwatch (menu)
   "Stop watching MENU's D-Bus signals."
   (dolist (object (slothbar-dbusmenu-signal-objects menu))
-    (ignore-errors (dbus-unregister-object object)))
+    (condition-case nil (progn (dbus-unregister-object object)) (error nil)))
   (setf (slothbar-dbusmenu-signal-objects menu) nil
         (slothbar-dbusmenu-update-function menu) nil)
   menu)

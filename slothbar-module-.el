@@ -244,7 +244,7 @@ This default primary method uses a result from fontsloth-layout to set
   ;; (message "super init before")
   (slothbar-module-layout m))
 
-(declare-function cl-type-of "data.c" (object))
+(declare-function cl-type-of "ext:data.c" (object) t)
 
 (defun slothbar-module--update-status-safe (m)
   "Update M, reporting failures instead of signaling from a timer."

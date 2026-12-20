@@ -100,7 +100,7 @@ promoted to primary when every primary candidate is missing."
   :type '(repeat (repeat string))
   :group 'slothbar)
 
-(declare-function font-info "font.c" (name &optional frame))
+(declare-function font-info "ext:font.c" (name &optional frame) t)
 
 (defun slothbar-font--filename-search (font-name-list)
   "Return a path to the first found in FONT-NAME-LIST or nil if none.
@@ -224,8 +224,8 @@ height, or 100 when no suitable default is available."
    ((integerp height)
     (let ((base (or (and (numberp default-height) (>= default-height 10)
                          default-height)
-                    (let ((value (ignore-errors
-                                   (face-attribute 'default :height))))
+                    (let ((value (condition-case nil (progn
+                                   (face-attribute 'default :height)) (error nil))))
                       (and (numberp value) (>= value 10) value))
                     100.0)))
       (if (> height 0) (/ (float height) base) 1.0)))
@@ -362,7 +362,7 @@ Do this only when OPER eq \\='set and WHERE is nil."
              (not (equal nval slothbar-font-candidates)))
     (let ((candidates (slothbar-font-map-candidates nval)))
       (run-at-time 0 nil
-                   #'(lambda (_)
+                   (lambda (_)
                        (slothbar-font--apply-color-code-map candidates))))))
 
 (cl-defun slothbar-font--precompute-px-sizes (height &optional font-map)
@@ -443,7 +443,7 @@ Do this only when OPER eq \\='set and WHERE is nil."
       (setq slothbar-font-px-size
             (slothbar-font--precompute-px-sizes slothbar-height)))
     (when (fboundp 'slothbar-refresh-modules)
-      (run-at-time 0 nil #'(lambda ()
+      (run-at-time 0 nil (lambda ()
                              (setq slothbar--geometry-changed? t)
                              (slothbar-refresh-modules))))))
 

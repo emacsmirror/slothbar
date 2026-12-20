@@ -69,11 +69,11 @@ NEWVAL is the new opacity; OPERATION and WHERE filter for direct sets."
   (when (and (eq operation 'set) (null where))
     (dolist (popup (copy-sequence slothbar-popup--active))
       (when (slothbar-popup-state popup)
-        (ignore-errors
+        (condition-case nil (progn
           (slothbar-backend-set-popup-opacity
            (slothbar-popup-backend popup)
            (slothbar-popup-state popup)
-           newval))))))
+           newval)) (error nil))))))
 
 (defun slothbar-popup--watch-background-opacity
     (_symbol _newval operation where)
@@ -82,7 +82,7 @@ NEWVAL is the new opacity; OPERATION and WHERE filter for direct sets."
   (when (and (eq operation 'set) (null where))
     (dolist (popup (copy-sequence slothbar-popup--active))
       (when-let* ((redraw (slothbar-popup-redraw-function popup)))
-        (ignore-errors (funcall redraw))))))
+        (condition-case nil (progn (funcall redraw)) (error nil))))))
 
 (defun slothbar-popup--face-style (&optional frame)
   "Return the resolved `slothbar-popup' face style on FRAME."
@@ -114,7 +114,7 @@ back to the bar foreground color."
   "Redraw every active popup that has a redraw function."
   (dolist (popup (copy-sequence slothbar-popup--active))
     (when-let* ((redraw (slothbar-popup-redraw-function popup)))
-      (ignore-errors (funcall redraw)))))
+      (condition-case nil (progn (funcall redraw)) (error nil)))))
 
 (add-variable-watcher 'slothbar-popup-background-opacity
                       #'slothbar-popup--watch-background-opacity)

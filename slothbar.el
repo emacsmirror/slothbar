@@ -131,6 +131,9 @@
 
 (defvar slothbar--enabled nil "Non-nil if slothbar is enabled.")
 
+(defvar slothbar-mode nil
+  "Non-nil when `slothbar-mode' is enabled.")
+
 (defvar slothbar--palette-generation 0
   "Generation counter for cached bar and module palettes.
 Incremented when theme-derived face colors may have changed.")
@@ -456,8 +459,8 @@ FRAME optionally selects the face context."
                       (not (gethash face seen)))
              (puthash face t seen)
              (push face faces)
-             (let ((inherit (ignore-errors
-                              (face-attribute face :inherit))))
+             (let ((inherit (condition-case nil (progn
+                              (face-attribute face :inherit)) (error nil))))
                (dolist (parent (cond ((null inherit) nil)
                                      ((symbolp inherit) (list inherit))
                                      ((listp inherit) inherit)))
@@ -940,7 +943,7 @@ Only direct sets (OPERATION `set' and nil WHERE) trigger a refresh."
         t)
     (error
      (slothbar--report-module-failure module "initialization" err)
-     (ignore-errors (slothbar-module-exit module))
+     (condition-case nil (progn (slothbar-module-exit module)) (error nil))
      (setf (slothbar-module-initialized module) nil)
      nil)))
 
@@ -953,7 +956,7 @@ Only direct sets (OPERATION `set' and nil WHERE) trigger a refresh."
     (error
      (slothbar--report-module-failure module "refresh" err)
      (setf (slothbar-module-needs-refresh? module) nil)
-     (ignore-errors (slothbar-module-exit module))
+     (condition-case nil (progn (slothbar-module-exit module)) (error nil))
      (let ((bar (slothbar-module--bar module)))
        (when bar
          (setf (slothbar-module-list bar)
@@ -1528,7 +1531,9 @@ changes.  Recreate only the BACKEND surface/modules that actually changed."
                     (slothbar-backend-update-bar backend bar)))))
         (when (and surface-changed (not surface-updated))
           (slothbar--with-bar bar
-            (ignore-errors (slothbar-backend-destroy-bar backend bar)))
+            (condition-case nil
+                (progn (slothbar-backend-destroy-bar backend bar))
+              (error nil)))
           ;; Let the backend replace the configuration string with its
           ;; resolved output object for Wayland; otherwise retain it.
           (setf (slothbar-output bar) output))
@@ -1587,8 +1592,10 @@ changes.  Recreate only the BACKEND surface/modules that actually changed."
                         (dolist (m (slothbar-module-list bar))
                           (when (slothbar-module-p m)
                             (slothbar-module-exit m)))
-                        (ignore-errors
-                          (slothbar-backend-destroy-bar backend bar))))))
+                        (condition-case nil
+                            (progn
+                              (slothbar-backend-destroy-bar backend bar))
+                          (error nil))))))
                 (setq kept (nreverse kept))
                 ;; Keep the global bar list current while creating new bars so
                 ;; module construction can see singleton modules already claimed.
@@ -1797,7 +1804,7 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
     (dolist (m (cl-remove-duplicates
                 (cl-remove-if-not #'slothbar-module-p modules)
                 :test #'eq))
-      (ignore-errors (slothbar-module-exit m))))
+      (condition-case nil (progn (slothbar-module-exit m)) (error nil))))
   (when (fboundp 'slothbar-focus--reset)
     (slothbar-focus--reset))
   (when (fboundp 'slothbar-sysinfo--reset)
@@ -1813,8 +1820,8 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
     (slothbar-popup-close-all))
   (dolist (bar slothbar--bars)
     (when slothbar--backend
-      (ignore-errors
-        (slothbar-backend-destroy-bar slothbar--backend bar))))
+      (condition-case nil (progn
+        (slothbar-backend-destroy-bar slothbar--backend bar)) (error nil))))
   (when slothbar--backend
     (slothbar-backend-close slothbar--backend)
     (run-hook-with-args 'slothbar-after-exit-hook))
@@ -1856,7 +1863,7 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
       'slothbar
       (format "Slothbar failed to start: %s" (error-message-string err))
       :warning)
-     (ignore-errors (slothbar-exit))
+     (condition-case nil (progn (slothbar-exit)) (error nil))
      (slothbar--cleanup-mode-hooks)
      (setq slothbar-mode nil))))
 
@@ -1961,6 +1968,12 @@ VALUE is the value being shown."
       (error "Unknown")))
    (t "unknown")))
 
+(defun slothbar--debug-surface-value (surface accessor)
+  "Return ACCESSOR's value for SURFACE, or nil when unavailable.
+ACCESSOR is a symbol naming a generated backend surface accessor."
+  (when (and surface (fboundp accessor))
+    (funcall (symbol-function accessor) surface)))
+
 (defun slothbar--debug-surface-info (bar)
   "Return a diagnostic line for BAR's backend surface."
   (let ((surface (slothbar-surface bar)))
@@ -1973,26 +1986,42 @@ VALUE is the value being shown."
        "  surface: wayland output=%S scale=%s logical=%dx%d frame=%dx%d configured=%S rendered=%S presented=%S pending=%S buffers=%d retired=%d\n"
        (slothbar--debug-output-label
         (slothbar-display-backend bar)
-        (slothbar-backend-wayland-surface-output surface))
-       (slothbar-backend-wayland-surface-scale surface)
-       (slothbar-backend-wayland-surface-logical-width surface)
-       (slothbar-backend-wayland-surface-logical-height surface)
-       (slothbar-backend-wayland-surface-frame-width surface)
-       (slothbar-backend-wayland-surface-frame-height surface)
-       (slothbar-backend-wayland-surface-configured-serial surface)
-       (slothbar-backend-wayland-surface-rendered surface)
-       (slothbar-backend-wayland-surface-presented surface)
-       (slothbar-backend-wayland-surface-pending surface)
-       (length (slothbar-backend-wayland-surface-buffers surface))
-       (length (slothbar-backend-wayland-surface-retired surface))))
+        (slothbar--debug-surface-value
+         surface 'slothbar-backend-wayland-surface-output))
+       (slothbar--debug-surface-value surface
+                                      'slothbar-backend-wayland-surface-scale)
+       (slothbar--debug-surface-value
+        surface 'slothbar-backend-wayland-surface-logical-width)
+       (slothbar--debug-surface-value
+        surface 'slothbar-backend-wayland-surface-logical-height)
+       (slothbar--debug-surface-value
+        surface 'slothbar-backend-wayland-surface-frame-width)
+       (slothbar--debug-surface-value
+        surface 'slothbar-backend-wayland-surface-frame-height)
+       (slothbar--debug-surface-value
+        surface 'slothbar-backend-wayland-surface-configured-serial)
+       (slothbar--debug-surface-value
+        surface 'slothbar-backend-wayland-surface-rendered)
+       (slothbar--debug-surface-value
+        surface 'slothbar-backend-wayland-surface-presented)
+       (slothbar--debug-surface-value
+        surface 'slothbar-backend-wayland-surface-pending)
+       (length (slothbar--debug-surface-value
+                surface 'slothbar-backend-wayland-surface-buffers))
+       (length (slothbar--debug-surface-value
+                surface 'slothbar-backend-wayland-surface-retired))))
      ((and (fboundp 'slothbar-backend-xcb-surface-p)
            (slothbar-backend-xcb-surface-p surface))
       (format "  surface: xcb window=%S gc=%S pixmap=%S module-surfaces=%d\n"
-              (slothbar-backend-xcb-surface-window surface)
-              (and (slothbar-backend-xcb-surface-gc surface) t)
-              (and (slothbar-backend-xcb-surface-pixmap surface) t)
+              (slothbar--debug-surface-value
+               surface 'slothbar-backend-xcb-surface-window)
+              (and (slothbar--debug-surface-value
+                    surface 'slothbar-backend-xcb-surface-gc) t)
+              (and (slothbar--debug-surface-value
+                    surface 'slothbar-backend-xcb-surface-pixmap) t)
               (hash-table-count
-               (slothbar-backend-xcb-surface-module-surfaces surface))))
+               (slothbar--debug-surface-value
+                surface 'slothbar-backend-xcb-surface-module-surfaces))))
      (t
       (format "  surface: %s\n" (type-of surface))))))
 

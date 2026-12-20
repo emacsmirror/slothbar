@@ -41,10 +41,10 @@
 (require 'slothbar-icon)
 (require 'slothbar-tray)
 
-(declare-function umbra-png-read "umbra-png" (path))
-(declare-function umbra-pixmap-width "umbra-pixmap" (pixmap))
-(declare-function umbra-pixmap-height "umbra-pixmap" (pixmap))
-(declare-function umbra-pixmap-demultiplied-data "umbra-pixmap" (pixmap))
+(declare-function umbra-png-read "ext:umbra-png" (path) t)
+(declare-function umbra-pixmap-width "ext:umbra-pixmap" (pixmap) t)
+(declare-function umbra-pixmap-height "ext:umbra-pixmap" (pixmap) t)
+(declare-function umbra-pixmap-demultiplied-data "ext:umbra-pixmap" (pixmap) t)
 
 (defconst slothbar-tray-sni--watcher-service
   "org.kde.StatusNotifierWatcher")
@@ -269,7 +269,9 @@ Return (WIDTH HEIGHT RGBA) or nil."
 (defun slothbar-tray-sni--register-signals (service path)
   "Register SNI change signals for SERVICE at PATH once."
   (let* ((key (cons service path))
-         (owner (or (ignore-errors (dbus-get-name-owner :session service))
+         (owner (or (condition-case nil
+                        (progn (dbus-get-name-owner :session service))
+                      (error nil))
                     service)))
     (unless (gethash key slothbar-tray-sni--signal-items)
       (slothbar--log-debug* "SNI watch signals for %s%s" service path)
@@ -288,7 +290,7 @@ Return (WIDTH HEIGHT RGBA) or nil."
   "Unregister SNI change signals for SERVICE at PATH."
   (let ((key (cons service path)))
     (dolist (object (gethash key slothbar-tray-sni--signal-objects))
-      (ignore-errors (dbus-unregister-object object)))
+      (condition-case nil (progn (dbus-unregister-object object)) (error nil)))
     (remhash key slothbar-tray-sni--signal-objects)
     (remhash key slothbar-tray-sni--signal-items)))
 
@@ -407,10 +409,12 @@ Accept either SERVICE/PATH or SERVICE:PATH.  Missing paths default to
         t)
     (error
      (when slothbar-tray-sni--host-service-owned
-       (ignore-errors
-         (when (fboundp 'dbus-unregister-service)
-           (dbus-unregister-service :session
-                                    slothbar-tray-sni--host-service)))
+       (condition-case nil
+           (progn
+             (when (fboundp 'dbus-unregister-service)
+               (dbus-unregister-service :session
+                                        slothbar-tray-sni--host-service)))
+         (error nil))
        (setq slothbar-tray-sni--host-service-owned nil))
      (message "Slothbar tray: another StatusNotifier host owns %s; %s"
               slothbar-tray-sni--watcher-service
@@ -420,12 +424,14 @@ Accept either SERVICE/PATH or SERVICE:PATH.  Missing paths default to
 (defun slothbar-tray-sni--teardown-secondary-host ()
   "Release secondary-host registrations and watcher signals."
   (dolist (object slothbar-tray-sni--watcher-signal-objects)
-    (ignore-errors (dbus-unregister-object object)))
+    (condition-case nil (progn (dbus-unregister-object object)) (error nil)))
   (setq slothbar-tray-sni--watcher-signal-objects nil)
   (when slothbar-tray-sni--host-service-owned
-    (ignore-errors
-      (when (fboundp 'dbus-unregister-service)
-        (dbus-unregister-service :session slothbar-tray-sni--host-service)))
+    (condition-case nil
+        (progn
+          (when (fboundp 'dbus-unregister-service)
+            (dbus-unregister-service :session slothbar-tray-sni--host-service)))
+      (error nil))
     (setq slothbar-tray-sni--host-service-owned nil))
   (setq slothbar-tray-sni--secondary-host nil))
 
@@ -519,9 +525,11 @@ Accept either SERVICE/PATH or SERVICE:PATH.  Missing paths default to
   (dolist (entry (copy-sequence slothbar-tray-sni--known-services))
     (let* ((service (if (consp entry) (car entry) entry))
            (path (if (consp entry) (cdr entry) "/StatusNotifierItem")))
-      (if (ignore-errors (dbus-get-name-owner :session service))
-          (ignore-errors
-            (slothbar-tray-sni--add-item service path))
+      (if (condition-case nil
+              (progn (dbus-get-name-owner :session service))
+            (error nil))
+          (condition-case nil (progn
+            (slothbar-tray-sni--add-item service path)) (error nil))
         (setq slothbar-tray-sni--known-services
               (delete entry slothbar-tray-sni--known-services))))))
 
@@ -598,12 +606,14 @@ Accept either SERVICE/PATH or SERVICE:PATH.  Missing paths default to
 (defun slothbar-tray-sni--emit-watcher-signal (signal entry)
   "Emit SIGNAL for ENTRY when Slothbar owns the watcher."
   (when slothbar-tray-sni--service-owned
-    (ignore-errors
-      (dbus-send-signal
-       :session slothbar-tray-sni--watcher-service
-       slothbar-tray-sni--watcher-path
-       slothbar-tray-sni--watcher-interface
-       signal :string entry))))
+    (condition-case nil
+        (progn
+          (dbus-send-signal
+           :session slothbar-tray-sni--watcher-service
+           slothbar-tray-sni--watcher-path
+           slothbar-tray-sni--watcher-interface
+           signal :string entry))
+      (error nil))))
 
 (defun slothbar-tray-sni--update-watcher-property ()
   "Publish the current item list on the watcher."
@@ -628,8 +638,8 @@ Accept either SERVICE/PATH or SERVICE:PATH.  Missing paths default to
   "Handle a RegisterStatusNotifierItem request for ITEM."
   (let* ((event last-input-event)
          (sender (and (fboundp 'dbus-event-service-name)
-                      (ignore-errors
-                        (dbus-event-service-name event))))
+                      (condition-case nil (progn
+                        (dbus-event-service-name event)) (error nil))))
          (path (if (and (stringp item) (string-prefix-p "/" item))
                    item
                  "/StatusNotifierItem"))
@@ -762,7 +772,9 @@ Accept either SERVICE/PATH or SERVICE:PATH.  Missing paths default to
     (let ((dbusmenu (slothbar-dbusmenu--make
                      :service service :path path))
           (offset (slothbar-tray-sni--module-offset m)))
-      (ignore-errors (slothbar-dbusmenu-about-to-show dbusmenu 0))
+      (condition-case nil
+          (progn (slothbar-dbusmenu-about-to-show dbusmenu 0))
+        (error nil))
       (let ((menu (and (slothbar-dbusmenu-refresh dbusmenu)
                        (slothbar-menu-create dbusmenu))))
         (when (and menu (slothbar-menu-rows menu))
@@ -810,7 +822,9 @@ Accept either SERVICE/PATH or SERVICE:PATH.  Missing paths default to
              (error
               (slothbar--log-debug* "SNI menu open failed for %s: %S"
                                     (slothbar-tray-sni-item-id item) err)
-              (ignore-errors (slothbar-tray-sni--context-menu item x y)))))))
+              (condition-case nil
+                  (progn (slothbar-tray-sni--context-menu item x y))
+                (error nil)))))))
       (when-let* ((method (pcase button
                             (:left
                              (if (slothbar-tray-sni-item-item-is-menu item)
@@ -845,24 +859,34 @@ Accept either SERVICE/PATH or SERVICE:PATH.  Missing paths default to
                           slothbar-tray-sni--secondary-host
                           (length slothbar-tray-sni--items))
     (when slothbar-tray-sni--service-owned
-      (ignore-errors
-        (when (fboundp 'dbus-unregister-service)
-          (dbus-unregister-service :session
-                                   slothbar-tray-sni--watcher-service))))
+      (condition-case nil
+          (progn
+            (when (fboundp 'dbus-unregister-service)
+              (dbus-unregister-service :session
+                                       slothbar-tray-sni--watcher-service)))
+        (error nil)))
     (when slothbar-tray-sni--host-service-owned
-      (ignore-errors
-        (when (fboundp 'dbus-unregister-service)
-          (dbus-unregister-service :session
-                                   slothbar-tray-sni--host-service)))
+      (condition-case nil
+          (progn
+            (when (fboundp 'dbus-unregister-service)
+              (dbus-unregister-service :session
+                                       slothbar-tray-sni--host-service)))
+        (error nil))
       (setq slothbar-tray-sni--host-service-owned nil))
     (when slothbar-tray-sni--name-owner-signal
-      (ignore-errors
-        (dbus-unregister-object slothbar-tray-sni--name-owner-signal)))
+      (condition-case nil
+          (progn
+            (dbus-unregister-object slothbar-tray-sni--name-owner-signal))
+        (error nil)))
     (dolist (object slothbar-tray-sni--watcher-signal-objects)
-      (ignore-errors (dbus-unregister-object object)))
+      (condition-case nil
+          (progn (dbus-unregister-object object))
+        (error nil)))
     (maphash (lambda (_key objects)
                (dolist (object objects)
-                 (ignore-errors (dbus-unregister-object object))))
+                 (condition-case nil
+                     (progn (dbus-unregister-object object))
+                   (error nil))))
              slothbar-tray-sni--signal-objects)
     (setq slothbar-tray-sni--items nil
           slothbar-tray-sni--modules nil

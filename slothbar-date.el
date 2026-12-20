@@ -192,7 +192,7 @@ ZONE-COLOR the color code as determined by `slothbar-color-zone'"
   (when calendar
     (when-let* ((spec (gethash calendar slothbar-calendar-registry)))
       (or (slothbar-calendar-spec-format-fn spec)
-          #'(lambda (format-string &optional time zone)
+          (lambda (format-string &optional time zone)
               (slothbar-format-calendar-time-string
                calendar format-string time zone))))))
 
@@ -714,8 +714,8 @@ right edge."
   "Select a calendar for M with fallback semantics.
 In order of preference:
 - `slothbar-date-calendar' slot
-- `slothbar-date-preferred-calendar' slot
-- `slothbar-date-preferred-calendar'
+- function `slothbar-date-preferred-calendar' (slot)
+- variable `slothbar-date-preferred-calendar'
 - gregorian"
   (or (slothbar-date-calendar m)
       (slothbar-date-preferred-calendar m)
@@ -764,8 +764,8 @@ OPERATION and WHERE limit this to direct set operations."
   (when (and (eq operation 'set) (null where))
     (dolist (module (copy-sequence slothbar-date--open-modules))
       (run-at-time 0 nil
-                   #'(lambda ()
-                       (slothbar-date--calendar-refresh module))))))
+                   (lambda ()
+                     (slothbar-date--calendar-refresh module))))))
 
 (defun slothbar-date--subscribe-week-start ()
   "Start watching `calendar-week-start-day' for date popups."
@@ -1336,9 +1336,54 @@ Months 1..18 are ordinary months, 19 is Ayyám-i-Há, and 20 is ‘Alá’."
    ((= month 20) (aref calendar-bahai-month-name-array 18))
    (t (aref calendar-bahai-month-name-array (1- month)))))
 
+(defconst slothbar-bahai-reform-year 172
+  "Bahá’í year when the astronomical Naw-Rúz calculation took effect.")
+
+(defconst slothbar-bahai-tehran-latitude 35.6892
+  "Latitude of Tehran, Iran, used for Bahá’í Naw-Rúz calculations.")
+
+(defconst slothbar-bahai-tehran-longitude 51.3890
+  "Longitude of Tehran, Iran, used for Bahá’í Naw-Rúz calculations.")
+
+(defconst slothbar-bahai-tehran-timezone 210
+  "Tehran timezone offset in minutes (UTC+3:30).")
+
+(defun slothbar-calendar--bahai-nawruz-for-gregorian-year (greg-year)
+  "Return the Gregorian date of Naw-Rúz for GREG-YEAR.
+Uses the vernal equinox as observed from Tehran, matching the Bahá’í
+calendar reform.  Return a Gregorian (MONTH DAY YEAR) list."
+  (let* ((calendar-latitude slothbar-bahai-tehran-latitude)
+         (calendar-longitude slothbar-bahai-tehran-longitude)
+         (calendar-time-zone slothbar-bahai-tehran-timezone)
+         (calendar-daylight-savings-starts nil)
+         (calendar-daylight-savings-ends nil)
+         (equinox (solar-equinoxes/solstices 0 greg-year))
+         (eq-month (car equinox))
+         (eq-day-frac (cadr equinox))
+         (eq-day (floor eq-day-frac))
+         (eq-year (nth 2 equinox))
+         (eq-date (list eq-month eq-day eq-year))
+         (eq-time (* 24 (- eq-day-frac eq-day)))
+         (sunset-data (solar-sunrise-sunset eq-date))
+         (sunset-time (car (cadr sunset-data)))
+         (tolerance (/ 2.0 60)))
+    (if (and sunset-time (< eq-time (- sunset-time tolerance)))
+        eq-date
+      (calendar-gregorian-from-absolute
+       (1+ (calendar-absolute-from-gregorian eq-date))))))
+
+(defun slothbar-calendar--bahai-nawruz (year)
+  "Return the absolute date of Naw-Rúz for Bahá’í YEAR.
+Years before the reform use fixed March 21; later years use the Tehran
+vernal-equinox calculation."
+  (if (< year slothbar-bahai-reform-year)
+      (calendar-absolute-from-gregorian (list 3 21 (+ year 1843)))
+    (calendar-absolute-from-gregorian
+     (slothbar-calendar--bahai-nawruz-for-gregorian-year (+ year 1843)))))
+
 (defun slothbar-calendar--bahai-month-start (year month)
   "Return the absolute start date of Bahá’í YEAR and MONTH."
-  (let ((nawruz (calendar-bahai-nawruz year))
+  (let ((nawruz (slothbar-calendar--bahai-nawruz year))
         (ayyam (if (calendar-bahai-leap-year-p year) 5 4)))
     (cond
      ((= month 19) (+ nawruz (* 18 19)))
