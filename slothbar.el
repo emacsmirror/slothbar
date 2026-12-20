@@ -431,6 +431,87 @@ FRAME optionally selects the face context."
     (slothbar-color-face-style
      (slothbar--module-face module) frame remapping)))
 
+(defvar slothbar--relevant-face-cache nil
+  "Cached list of faces whose changes can affect slothbar rendering.")
+
+(defun slothbar--face-spec-faces (spec)
+  "Return face symbols referenced by face or color SPEC."
+  (cond
+   ((null spec) nil)
+   ((and (symbolp spec) (facep spec)) (list spec))
+   ((stringp spec) nil)
+   ((and (consp spec) (eq (car spec) :face))
+    (append (slothbar--face-spec-faces (plist-get spec :face))
+            (slothbar--face-spec-faces (plist-get spec :fallback))))
+   (t nil)))
+
+(defun slothbar--collect-relevant-faces ()
+  "Return faces whose attribute changes can affect slothbar rendering."
+  (let ((seen (make-hash-table :test 'eq))
+        (faces nil))
+    (cl-labels
+        ((add (face)
+           (when (and (symbolp face)
+                      (facep face)
+                      (not (gethash face seen)))
+             (puthash face t seen)
+             (push face faces)
+             (let ((inherit (ignore-errors
+                              (face-attribute face :inherit))))
+               (dolist (parent (cond ((null inherit) nil)
+                                     ((symbolp inherit) (list inherit))
+                                     ((listp inherit) inherit)))
+                 (add parent)))))
+         (add-spec (spec)
+           (dolist (face (slothbar--face-spec-faces spec))
+             (add face)))
+         (add-remapping (remapping)
+           (dolist (entry remapping)
+             (add-spec (car entry))
+             (add-spec (cdr entry))))
+         (add-module (module)
+           (when (slothbar-module-p module)
+             (add-spec (slothbar--module-face module))
+             (add-remapping (slothbar--module-face-remapping module)))))
+      (add 'default)
+      (dolist (face (face-list))
+        (when (and (symbolp face)
+                   (string-prefix-p "slothbar-" (symbol-name face)))
+          (add face)))
+      (dolist (map (list slothbar-color-map-faces
+                         slothbar-color-map-bg-faces))
+        (when (vectorp map)
+          (dotimes (i (length map))
+            (add-spec (aref map i)))))
+      (let ((bars (or slothbar--bars
+                      (and slothbar--bar (list slothbar--bar)))))
+        (dolist (bar bars)
+          (when bar
+            (add-spec (slothbar--bar-face bar))
+            (add-remapping (slothbar--bar-face-remapping bar))
+            (dolist (module (or (slothbar-module-list bar)
+                                slothbar--modules))
+              (add-module module))))
+        (when (null bars)
+          (dolist (module slothbar--modules)
+            (add-module module)))))
+    faces))
+
+(defun slothbar--relevant-faces ()
+  "Return cached faces whose changes can affect slothbar rendering."
+  (or slothbar--relevant-face-cache
+      (setq slothbar--relevant-face-cache
+            (slothbar--collect-relevant-faces))))
+
+(defun slothbar--relevant-face-p (face)
+  "Return non-nil when changing FACE can affect slothbar rendering."
+  (or (eq face 'default)
+      (and (symbolp face)
+           (string-prefix-p "slothbar-" (symbol-name face)))
+      (and (symbolp face)
+           (facep face)
+           (memq face (slothbar--relevant-faces)))))
+
 (defun slothbar--bar-palette-key (bar)
   "Return BAR's palette cache key."
   (let ((remapping (slothbar--bar-face-remapping bar)))
@@ -779,7 +860,8 @@ backgrounds, redraw active popups, and schedule an in-place module
 refresh without hiding or remapping bars."
   (setq slothbar-color-map-fg (slothbar-color--gen-color-map)
         slothbar--palette-generation
-        (1+ slothbar--palette-generation))
+        (1+ slothbar--palette-generation)
+        slothbar--relevant-face-cache nil)
   (when (fboundp 'slothbar-font--clear-style-chain-cache)
     (slothbar-font--clear-style-chain-cache))
   (when (fboundp 'slothbar-icon-clear-cache)
@@ -808,6 +890,7 @@ refresh without hiding or remapping bars."
   "Schedule a debounced face-derived refresh.
 Multiple face attribute or palette-face changes in one command coalesce
 into one refresh once Emacs becomes idle."
+  (setq slothbar--relevant-face-cache nil)
   (unless slothbar--face-refresh-timer
     (setq slothbar--face-refresh-timer
           (run-with-idle-timer 0 nil #'slothbar--run-face-refresh))))
@@ -818,9 +901,12 @@ into one refresh once Emacs becomes idle."
 Remap colors in every bar and refresh the display."
   (slothbar--refresh-face-state))
 
-(defun slothbar--on-face-attribute-change (&rest _)
-  "Schedule a face refresh after `set-face-attribute' changes a face."
-  (slothbar--schedule-face-refresh))
+(defun slothbar--on-face-attribute-change
+    (face &optional _frame &rest _args)
+  "Schedule a face refresh when `set-face-attribute' changes relevant FACE.
+FRAME and ARGS are ignored."
+  (when (slothbar--relevant-face-p face)
+    (slothbar--schedule-face-refresh)))
 
 (defun slothbar--watch-face-map (_symbol _newval operation where)
   "Schedule a face refresh when palette face mappings change.

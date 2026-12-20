@@ -6241,6 +6241,7 @@ Return a plist with :fill, :row-fills, and :texts."
 (ert-deftest slothbar-unit-face-change-debounce ()
   "Face attribute changes coalesce into one scheduled idle refresh."
   (let ((slothbar--face-refresh-timer nil)
+        (slothbar--relevant-face-cache :stale)
         (callbacks nil)
         (refreshes 0))
     (cl-letf (((symbol-function 'run-with-idle-timer)
@@ -6251,6 +6252,7 @@ Return a plist with :fill, :row-fills, and :texts."
                (lambda () (cl-incf refreshes))))
       (slothbar--on-face-attribute-change
        'slothbar-bar nil :foreground "#ffffff")
+      (should-not slothbar--relevant-face-cache)
       (slothbar--on-face-attribute-change
        'slothbar-bar nil :background "#000000")
       (should (= 1 (length callbacks)))
@@ -6556,22 +6558,63 @@ Return a plist with :fill, :row-fills, and :texts."
       (should (cl-some (lambda (call) (equal (caddr call) 'frame-a))
                        calls)))))
 
+(defface unit-irrelevant-face
+  '((t :foreground "#123456"))
+  "Unrelated test face for face relevance filtering."
+  :group 'slothbar)
+
 (ert-deftest slothbar-unit-face-attribute-advice ()
-  "Direct set-face-attribute changes schedule a face refresh."
-  (let ((scheduled nil))
+  "Direct set-face-attribute changes schedule only relevant face refreshes."
+  (let ((scheduled 0)
+        (slothbar--relevant-face-cache nil)
+        (slothbar--bars nil)
+        (slothbar--bar nil))
     (advice-add 'set-face-attribute :after
                 #'slothbar--on-face-attribute-change)
     (unwind-protect
         (progn
           (cl-letf (((symbol-function 'slothbar--schedule-face-refresh)
-                     (lambda () (setq scheduled t))))
+                     (lambda () (cl-incf scheduled))))
+            (set-face-attribute 'unit-irrelevant-face
+                                nil :weight 'bold)
+            (should (= 0 scheduled))
             (set-face-attribute 'slothbar-unit-advice-face
                                 nil :weight 'bold)
-            (should scheduled)))
+            (should (= 1 scheduled))
+            (set-face-attribute 'default nil :weight 'bold)
+            (should (= 2 scheduled))))
       (advice-remove 'set-face-attribute
                      #'slothbar--on-face-attribute-change)
       (face-spec-set 'slothbar-unit-advice-face
-                     '((t :foreground "#123456"))))))
+                     '((t :foreground "#123456")))
+      (face-spec-set 'unit-irrelevant-face
+                     '((t :foreground "#123456")))
+      (face-spec-reset-face 'default))))
+
+(ert-deftest slothbar-unit-face-relevance-filter ()
+  "Face relevance includes inherited, palette, and configured faces."
+  (let ((slothbar--relevant-face-cache nil)
+        (slothbar--bars nil)
+        (slothbar--bar nil))
+    (should (slothbar--relevant-face-p 'default))
+    (should (slothbar--relevant-face-p 'slothbar-bar))
+    (should (slothbar--relevant-face-p 'shadow))
+    (should-not (slothbar--relevant-face-p 'mode-line))
+    (should-not (slothbar--relevant-face-p 'unit-irrelevant-face)))
+  (let* ((bar (slothbar-create
+               :face 'italic
+               :face-remapping '((slothbar-warning . bold))))
+         (module (slothbar-module-create
+                  :name "relevance-module" :face 'bold))
+         (slothbar--bars (list bar))
+         (slothbar--bar bar)
+         (slothbar--relevant-face-cache nil))
+    (setf (slothbar-module-bar module) bar
+          (slothbar-module-list bar) (list module))
+    (let ((slothbar--relevant-face-cache nil))
+      (should (slothbar--relevant-face-p 'italic))
+      (should (slothbar--relevant-face-p 'bold))
+      (should-not (slothbar--relevant-face-p 'mode-line)))))
 
 (ert-deftest slothbar-unit-color-luminance ()
   "Luminance uses straight RGB luma coefficients and ignores alpha."
