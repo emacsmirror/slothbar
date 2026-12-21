@@ -2756,6 +2756,31 @@
           (should (equal (mapcar (lambda (call) (nth 6 call)) calls)
                          '(0 0 0 0))))))))
 
+(ert-deftest slothbar-unit-layout-format-single-line ()
+  "Module layout flattens control characters into spaces."
+  (let ((seen nil)
+        (layout (fontsloth-layout-create :current-pos 1)))
+    (cl-letf (((symbol-function 'slothbar-font--style-chain)
+               (lambda (&rest _) '("/fake")))
+              ((symbol-function 'slothbar-font--style-px)
+               (lambda (&rest _) 10))
+              ((symbol-function 'fontsloth-load-font)
+               (lambda (path) (list 'font path)))
+              ((symbol-function 'slothbar-module--create-layout-from-fonts)
+               (lambda (txt &rest _)
+                 (push txt seen)
+                 layout))
+              ((symbol-function 'fontsloth-scale-horizontal-line-metrics)
+               (lambda (&rest _)
+                 (fontsloth-line-metrics-create 10 -2 0)))
+              ((symbol-function 'slothbar-font--vertical-offset)
+               (lambda (&rest _) 0)))
+      (let ((slothbar-font-px-size (make-vector 10 10))
+            (slothbar-font-px-delta (make-vector 10 0))
+            (slothbar-font-y-delta (make-vector 10 0)))
+        (slothbar-module--layout-format "%z" '((?z . "one\n\ttwo")) 0))
+      (should (equal (car seen) "one two")))))
+
 (ert-deftest slothbar-unit-layout-format-lazy-fallback-fonts ()
   "Layout construction loads only the primary font eagerly."
   (let* ((style0 (slothbar-text-style-create :weight 'normal))
@@ -3770,6 +3795,19 @@
   (should (equal (slothbar-focus--render "%t" nil) ""))
   (let ((slothbar-focus-truncate-to-width 5))
     (should (<= (length (slothbar-focus--truncate "abcdefgh")) 5)))
+  ;; Newlines from a window title must not produce multiline module text.
+  (let ((slothbar-focus-truncate-to-width 30)
+        (title (concat "After each war there is a little less democracy"
+                       " to save.\n  --  Brooks Atkinson elwl")))
+    (let ((truncated (slothbar-focus--truncate title)))
+      (should-not (string-match-p "\n" truncated))
+      (should (<= (string-width truncated) 30))))
+  (let ((slothbar-focus-truncate-to-width nil))
+    (should (equal (slothbar-focus--truncate "Hello\r\nWorld")
+                   "Hello World")))
+  (should (equal (slothbar-focus--render
+                  "%a" '(:title "t" :app-id "app\nid"))
+                 "app id"))
   (let ((m (slothbar-focus-create :format "%a: %t")))
     (setf (slothbar-module-text m) "")
     (should (equal (slothbar-focus-format-format m) ""))
@@ -5162,7 +5200,8 @@
                     :pixmap (make-vector 1 255))))
                 ((symbol-function 'slothbar-backend-wayland--blend-glyph)
                  (lambda (_frame _stride _frame-width _frame-height fg-vector
-                               left top _pixmap _width _height)
+                               left top _pixmap _width _height
+                               &optional _clip)
                    (push (list :fg fg-vector :left left :top top) blended))))
         (slothbar-backend-wayland--draw-ops surface nil ops 0 0)))
     (let ((frame (slothbar-backend-wayland-surface-frame surface)))
@@ -5171,6 +5210,50 @@
     (let ((call (car blended)))
       ;; Glyph color is the logical background (blue): BGRA [255 0 0 255].
       (should (equal (vconcat (plist-get call :fg)) [255 0 0 255])))))
+
+(ert-deftest slothbar-unit-wayland-draw-ops-clip-to-module ()
+  "Wayland draw ops are clipped to the module rectangle."
+  (skip-unless (require 'slothbar-backend-wayland nil t))
+  (let* ((fg (slothbar-color-from-name "#ff0000"))
+         (module (slothbar-module-create :name "clipped" :width 4))
+         (glyph (fontsloth-layout-glyph-position-create
+                 :key (fontsloth-layout-glyph-raster-config-create
+                       :glyph-id 1 :px 10 :font-identity "test")
+                 :parent ?a :x 2 :y -1 :width 4 :height 1
+                 :font-index 0 :user-data '("/fake")))
+         (surface (slothbar-backend-wayland-surface--make
+                   :logical-height 1
+                   :frame-width 8 :frame-height 1 :frame-stride 32
+                   :frame (make-string 32 0))))
+    (cl-letf (((symbol-function 'slothbar-backend-wayland--glyph)
+               (lambda (&rest _)
+                 (fontsloth-metrics+pixmap-create
+                  :metrics (fontsloth-metrics-create :width 4 :height 1)
+                  :pixmap (make-vector 4 255)))))
+      (let ((op (slothbar-draw-op-create
+                 :glyph-positions (list glyph)
+                 :color fg)))
+        (slothbar-backend-wayland--draw-ops surface module (list op) 0 0)))
+    (let ((frame (slothbar-backend-wayland-surface-frame surface)))
+      (should (= 255 (aref frame (+ (* 2 4) 3))))
+      (should (= 255 (aref frame (+ (* 3 4) 3))))
+      (should (= 0 (aref frame (+ (* 4 4) 3))))
+      (should (= 0 (aref frame (+ (* 5 4) 3))))))
+  (let* ((fg (slothbar-color-from-name "#ff0000"))
+         (bg (slothbar-color-from-name "#00ff00"))
+         (module (slothbar-module-create :name "clipped-bg" :width 4))
+         (op (slothbar-draw-op-create
+              :color fg :background bg
+              :geometry (slothbar-draw-rect-create
+                         :x 0 :y 0 :width 8 :height 1)))
+         (surface (slothbar-backend-wayland-surface--make
+                   :logical-height 1
+                   :frame-width 8 :frame-height 1 :frame-stride 32
+                   :frame (make-string 32 0))))
+    (slothbar-backend-wayland--draw-ops surface module (list op) 0 0)
+    (let ((frame (slothbar-backend-wayland-surface-frame surface)))
+      (should (= 255 (aref frame (+ (* 3 4) 3))))
+      (should (= 0 (aref frame (+ (* 4 4) 3)))))))
 
 (ert-deftest slothbar-unit-wayland-glyph-alpha-compositing ()
   "Wayland glyph blending uses source-over and preserves destination alpha."

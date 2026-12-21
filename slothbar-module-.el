@@ -136,6 +136,12 @@ USER-DATA defaults to t and Y-OFFSET to zero."
       (fontsloth-layout-finalize layout)
       layout)))
 
+(defun slothbar-module--single-line (text)
+  "Return TEXT with control characters replaced by spaces.
+Module layouts are single-line.  Embedded line breaks would otherwise
+create multiline layouts whose reported width does not cover all glyphs."
+  (replace-regexp-in-string "[[:cntrl:]]+" " " text))
+
 (defun slothbar-module--layout-format (format spec lpad &optional module)
   "Collect all `fontsloth-layout's necessary to render FORMAT.
 SPEC is a `format-spec' spec for the parts of FORMAT that are not color
@@ -157,7 +163,8 @@ scaled line metrics, row top, and row height."
                                     (aref styles fgidx)))
                         (font-paths (slothbar-font--style-chain fidx style)))
                    (if font-paths
-                       (let* ((txt (format-spec part spec 'ignore))
+                       (let* ((txt (slothbar-module--single-line
+                                    (format-spec part spec 'ignore)))
                               (primary (fontsloth-load-font (car font-paths)))
                               (px (slothbar-font--style-px fidx style))
                               (y-offset (aref slothbar-font-y-delta fidx))

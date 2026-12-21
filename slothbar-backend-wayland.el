@@ -629,60 +629,73 @@ WIDTH, and HEIGHT the buffer rectangle, and COLOR a `slothbar-color-rgb'."
                            255)))))))))))
 
 (defun slothbar-backend-wayland--draw-rect
-    (frame stride scale module-x module-y rect color)
+    (frame stride scale module-x module-y rect color &optional clip)
   "Draw RECT from a draw operation into FRAME.
 FRAME is a unibyte BGRA frame and STRIDE bytes per row.  SCALE is the
 output scale, MODULE-X and MODULE-Y the module placement, and RECT a
 `slothbar-draw-rect' in module-local pixels.  COLOR is a
-`slothbar-color-rgb'."
+`slothbar-color-rgb'.  Optional CLIP is (LEFT TOP RIGHT BOTTOM) in
+buffer pixels."
   (when (and rect color
              (> (slothbar-draw-rect-width rect) 0)
              (> (slothbar-draw-rect-height rect) 0))
-    (let ((x (truncate (* scale
-                          (+ module-x (slothbar-draw-rect-x rect)))))
-          (y (truncate (* scale
-                          (+ module-y (slothbar-draw-rect-y rect)))))
-          (width (max 1 (round (* scale
-                                  (slothbar-draw-rect-width rect)))))
-          (height (max 1 (round (* scale
-                                   (slothbar-draw-rect-height rect))))))
-      (slothbar-backend-wayland--blend-rect
-       frame stride x y width height color))))
+    (let* ((x (truncate (* scale
+                           (+ module-x (slothbar-draw-rect-x rect)))))
+           (y (truncate (* scale
+                           (+ module-y (slothbar-draw-rect-y rect)))))
+           (width (max 1 (round (* scale
+                                   (slothbar-draw-rect-width rect)))))
+           (height (max 1 (round (* scale
+                                    (slothbar-draw-rect-height rect)))))
+           (left (if clip (max x (nth 0 clip)) x))
+           (top (if clip (max y (nth 1 clip)) y))
+           (right (if clip (min (+ x width) (nth 2 clip)) (+ x width)))
+           (bottom (if clip (min (+ y height) (nth 3 clip)) (+ y height))))
+      (when (and (> right left) (> bottom top))
+        (slothbar-backend-wayland--blend-rect
+         frame stride left top (- right left) (- bottom top) color)))))
 
 (defun slothbar-backend-wayland--blend-glyph
-    (frame stride frame-width frame-height fg left top pixmap width height)
+    (frame stride frame-width frame-height fg left top pixmap width height
+           &optional clip)
   "Blend a WIDTH x HEIGHT A8 glyph PIXMAP into FRAME.
 FRAME-WIDTH and FRAME-HEIGHT are the bounds of FRAME.
 STRIDE is the Y factor for the PIXMAP index.
 FG is an 8-bit (B G R A) vector.  LEFT and TOP are buffer pixels.
 Glyphs are composited source-over using the premultiplied BGRA pixel
-already in FRAME, preserving its alpha."
-  (dotimes (row height)
-    (let ((y (+ top row)))
-      (when (and (>= y 0) (< y frame-height))
-        (dotimes (col width)
-          (let ((x (+ left col))
-                (alpha (aref pixmap (+ col (* row width)))))
-            (when (and (> alpha 0) (>= x 0) (< x frame-width))
-              (let* ((index (+ (* y stride) (* x 4)))
-                     (source-alpha (/ (* alpha (aref fg 3)) 255))
-                     (inverse (- 255 source-alpha)))
-                (aset frame index
-                      (/ (+ (* (aref fg 0) source-alpha)
-                            (* (aref frame index) inverse))
-                         255))
-                (aset frame (1+ index)
-                      (/ (+ (* (aref fg 1) source-alpha)
-                            (* (aref frame (1+ index)) inverse))
-                         255))
-                (aset frame (+ index 2)
-                      (/ (+ (* (aref fg 2) source-alpha)
-                            (* (aref frame (+ index 2)) inverse))
-                         255))
-                (aset frame (+ index 3)
-                      (/ (+ (* 255 source-alpha)
-                            (* (aref frame (+ index 3)) inverse))
-                         255))))))))))
+already in FRAME, preserving its alpha.  Optional CLIP is
+\(LEFT TOP RIGHT BOTTOM) in buffer pixels."
+  (let* ((clip-left (max 0 (if clip (nth 0 clip) 0)))
+         (clip-top (max 0 (if clip (nth 1 clip) 0)))
+         (clip-right (min frame-width (if clip (nth 2 clip) frame-width)))
+         (clip-bottom (min frame-height (if clip (nth 3 clip) frame-height))))
+    (dotimes (row height)
+      (let ((y (+ top row)))
+        (when (and (>= y clip-top) (< y clip-bottom))
+          (dotimes (col width)
+            (let ((x (+ left col))
+                  (alpha (aref pixmap (+ col (* row width)))))
+              (when (and (> alpha 0)
+                         (>= x clip-left) (< x clip-right))
+                (let* ((index (+ (* y stride) (* x 4)))
+                       (source-alpha (/ (* alpha (aref fg 3)) 255))
+                       (inverse (- 255 source-alpha)))
+                  (aset frame index
+                        (/ (+ (* (aref fg 0) source-alpha)
+                              (* (aref frame index) inverse))
+                           255))
+                  (aset frame (1+ index)
+                        (/ (+ (* (aref fg 1) source-alpha)
+                              (* (aref frame (1+ index)) inverse))
+                           255))
+                  (aset frame (+ index 2)
+                        (/ (+ (* (aref fg 2) source-alpha)
+                              (* (aref frame (+ index 2)) inverse))
+                           255))
+                  (aset frame (+ index 3)
+                        (/ (+ (* 255 source-alpha)
+                              (* (aref frame (+ index 3)) inverse))
+                           255)))))))))))
 
 ;;; Glyph rasterization
 
@@ -713,20 +726,32 @@ placement."
 
 (defun slothbar-backend-wayland--draw-ops
     (surface module ops module-x module-y)
-  "Draw MODULE's OPS into SURFACE at MODULE-X, MODULE-Y."
-  (ignore module)
+  "Draw MODULE's OPS into SURFACE at MODULE-X, MODULE-Y.
+When MODULE is non-nil, clip drawing to MODULE's rectangle."
   (let* ((backend (slothbar-backend-wayland-surface-backend surface))
          (scale (slothbar-backend-wayland-surface-scale surface))
          (frame (slothbar-backend-wayland-surface-frame surface))
          (stride (slothbar-backend-wayland-surface-frame-stride surface))
          (frame-width (slothbar-backend-wayland-surface-frame-width surface))
-         (frame-height (slothbar-backend-wayland-surface-frame-height surface)))
+         (frame-height (slothbar-backend-wayland-surface-frame-height surface))
+         (clip (when module
+                 (let ((left (truncate (* scale module-x)))
+                       (top (truncate (* scale module-y)))
+                       (right (truncate (* scale
+                                           (+ module-x
+                                              (slothbar-module-width module)))))
+                       (bottom (truncate
+                                (* scale
+                                   (+ module-y
+                                      (slothbar-backend-wayland-surface-logical-height
+                                       surface))))))
+                   (list left top right bottom)))))
     (dolist (op ops)
       (let ((geometry (slothbar-draw-op-geometry op))
             (background (slothbar-draw-op-background op)))
         (when (and geometry background)
           (slothbar-backend-wayland--draw-rect
-           frame stride scale module-x module-y geometry background)))
+           frame stride scale module-x module-y geometry background clip)))
       (let ((fg (slothbar-backend-wayland--color-vector
                  (slothbar-draw-op-color op))))
         (dolist (pos (slothbar-draw-op-glyph-positions op))
@@ -754,13 +779,13 @@ placement."
                                    y height scale module-y)))
                   (slothbar-backend-wayland--blend-glyph
                    frame stride frame-width frame-height fg
-                   left top pixmap width height)))))))
+                   left top pixmap width height clip)))))))
       (dolist (decoration (slothbar-draw-op-decorations op))
         (let ((rect (slothbar-draw-decoration-rect decoration))
               (color (slothbar-draw-decoration-color decoration)))
           (when (and rect color)
             (slothbar-backend-wayland--draw-rect
-             frame stride scale module-x module-y rect color)))))))
+             frame stride scale module-x module-y rect color clip)))))))
 
 (defun slothbar-backend-wayland--draw-module
     (surface module placement-x placement-y)

@@ -55,17 +55,24 @@
   :type 'string
   :group 'slothbar-focus)
 
+(defun slothbar-focus--single-line (string)
+  "Return STRING with control characters replaced by spaces."
+  (when string
+    (replace-regexp-in-string "[[:cntrl:]]+" " " string)))
+
 (defun slothbar-focus--truncate (string)
   "Truncate STRING to `slothbar-focus-truncate-to-width'."
-  (if (and string slothbar-focus-truncate-to-width)
-      (truncate-string-to-width
-       string slothbar-focus-truncate-to-width nil nil t)
-    string))
+  (when string
+    (let ((string (slothbar-focus--single-line string)))
+      (if slothbar-focus-truncate-to-width
+          (truncate-string-to-width
+           string slothbar-focus-truncate-to-width nil nil t)
+        string))))
 
 (defun slothbar-focus--format-values (focus)
   "Build a `format-spec' alist from FOCUS."
   (let* ((title (slothbar-focus--truncate (plist-get focus :title)))
-         (app-id (plist-get focus :app-id))
+         (app-id (slothbar-focus--single-line (plist-get focus :app-id)))
          (title (or title ""))
          (app-id (or app-id title)))
     `((?t . ,title)
